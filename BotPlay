@@ -1,0 +1,798 @@
+-- Botplay.lua - made by Imadethisaccforasad on roblox and g7ta on discord
+-- Basically FNF: Remix provenance (decompiled from that client during this session):
+--   Note arrows:   PlayerGui.Main.MatchFrame.KeySync{1,2}.Arrow{1..4}.Notes      (songPlay.CreateNote)
+--   Own notes:     ImageLabels with attribute "T"; opponent auto-notes have none (CreateNote vs CreateAutoNote)
+--   Hit line:      note Position.Y.Scale == 0                                      (songPlay.NoteInput)
+--   Hold bar:      sibling Frame named "Hold_" .. note.Name, drawn for (length - 0.07) seconds (CreateNote)
+--   Lane keys:     _G.Settings.Inputs[1..4] as KeyCode names, e.g. "D","F","J","K" (songPlay.InputLane)
+--   Key handling:  the game's own UserInputService.InputBegan / InputEnded handlers (KeyPress / KeyLift)
+--
+-- Keys are sent through VirtualInputManager, so the game's real input path scores every hit.
+--
+-- Menu (F7): preset buttons (Noob / Normal / Pro / Pro Max / Botplay) plus prediction, timing jitter,
+-- miss chance and miss cap sliders. Not persisted between runs.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local TestService = game:GetService("TestService")
+
+-- With Madium's RedirectOutput on, print and warn only reach Madium's console.
+-- TestService is what lands in Roblox's own log (F9), where it shows with a "TestService:" prefix.
+local function say(text)
+	print(text)
+	pcall(function()
+		TestService:Message(text)
+	end)
+end
+
+local function complain(text)
+	warn(text)
+	pcall(function()
+		TestService:Warn(false, text)
+	end)
+end
+
+local Config = {
+	ToggleKey = Enum.KeyCode.F6,
+	MenuKey = Enum.KeyCode.F7,
+	StartEnabled = true,
+	StartMenuOpen = true,
+	StartPreset = "Botplay",
+	Credit = "made by Imadethisaccforasad on roblox and g7ta on discord",
+	TapReleaseSeconds = 0.01, -- one rendered frame at the observed client rate
+	HoldReleaseEarlySeconds = 0, -- UNCALIBRATED: release holds this much earlier
+	MaxHoldSeconds = 15,
+}
+
+-- Live values the menu edits. Ranges are my own slider bounds, not game values.
+local Settings = {
+	PredictionMs = 20, -- default lead; the active preset can override this
+	JitterMs = 0, -- random per-note spread added to the prediction; set prediction >= jitter for a symmetric spread
+	MissChancePercent = 0, -- chance that a note is deliberately not played
+	MissCap = 0, -- max deliberate misses per play; 0 = no cap
+}
+
+-- Difficulty ladder, weakest to strongest. UNCALIBRATED: every number is my own starting point,
+-- not derived from the game's hit windows. Tune them here; the menu reads this table.
+local Presets = {
+	{ name = "Noob", PredictionMs = 60, JitterMs = 60, MissChancePercent = 35, MissCap = 0 },
+	{ name = "Normal", PredictionMs = 40, JitterMs = 40, MissChancePercent = 15, MissCap = 0 },
+	{ name = "Pro", PredictionMs = 25, JitterMs = 25, MissChancePercent = 5, MissCap = 0 },
+	{ name = "Pro Max", PredictionMs = 10, JitterMs = 10, MissChancePercent = 1, MissCap = 0 },
+	{ name = "Botplay", PredictionMs = 20, JitterMs = 0, MissChancePercent = 0, MissCap = 0 },
+}
+
+-- Pure helpers (checkable without the game) ---------------------------------
+
+local function approachSpeed(y, lastY, dt)
+	if lastY == nil or dt <= 0 then
+		return nil
+	end
+	-- Positive means the note is moving toward the hit line at y == 0.
+	-- Using distance from zero supports both upscroll and downscroll.
+	return (math.abs(lastY) - math.abs(y)) / dt
+end
+
+local function shouldPress(y, lastY, dt, leadSeconds)
+	if lastY ~= nil and lastY ~= y and lastY * y <= 0 then
+		return true
+	end
+	local speed = approachSpeed(y, lastY, dt)
+	if speed == nil or speed <= 0 then
+		return false
+	end
+	return math.abs(y) / speed <= leadSeconds + dt * 0.5
+end
+
+local function holdSeconds(barLength, speed, tailSeconds, earlySeconds, maxSeconds)
+	if speed <= 0 then
+		return 0
+	end
+	return math.clamp(barLength / speed + tailSeconds - earlySeconds, 0, maxSeconds)
+end
+
+local function isFinite(n)
+	return n == n and n > -math.huge and n < math.huge
+end
+
+local function findPreset(name)
+	for _, preset in ipairs(Presets) do
+		if preset.name == name then
+			return preset
+		end
+	end
+	return nil
+end
+
+local function applyPreset(settings, preset)
+	settings.PredictionMs = preset.PredictionMs
+	settings.JitterMs = preset.JitterMs
+	settings.MissChancePercent = preset.MissChancePercent
+	settings.MissCap = preset.MissCap
+end
+
+-- Decides once per note: skip it deliberately, and how far to shift its press time.
+local function rollNote(rng, missChancePercent, missesSoFar, missCap, jitterMs)
+	local capReached = missCap > 0 and missesSoFar >= missCap
+	local skip = not capReached and missChancePercent > 0 and rng:NextNumber() * 100 < missChancePercent
+	local jitterSeconds = 0
+	if jitterMs > 0 then
+		jitterSeconds = (rng:NextNumber() * 2 - 1) * jitterMs / 1000
+	end
+	return skip, jitterSeconds
+end
+
+-- Game adapters ---------------------------------------------------------------------
+-- An adapter hands the core loop everything game-specific:
+--   lanes                number of lanes
+--   keys[lane]           Enum.KeyCode that presses the lane
+--   holdTailSeconds      seconds the game adds beyond a hold bar's drawn length
+--   isPlaying()          true while a song is being played
+--   eachNote(lane, fn)   calls fn(note, distance) for each of the player's own notes in the lane;
+--                        distance is signed, 0 on the hit line, in whatever unit the game moves notes in
+--   holdLength(note)     the note's hold bar length in that same unit, or nil for a tap
+-- create() returns the adapter, or nil plus the reason it cannot start.
+
+local function createFnfAdapter()
+	local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui", 10)
+	local main = playerGui and playerGui:WaitForChild("Main", 10)
+	local matchFrame = main and main:WaitForChild("MatchFrame", 10)
+	if not matchFrame then
+		return nil, "PlayerGui.Main.MatchFrame not found"
+	end
+
+	local ok, settings = pcall(function()
+		return getrenv()._G.Settings
+	end)
+	if not ok or type(settings) ~= "table" or type(settings.Inputs) ~= "table" then
+		return nil, "could not read _G.Settings.Inputs from the game environment"
+	end
+	local lanes = 4
+	local keys = {}
+	for lane = 1, lanes do
+		local name = settings.Inputs[lane]
+		local found, code = pcall(function()
+			return Enum.KeyCode[name]
+		end)
+		if not found or typeof(code) ~= "EnumItem" then
+			return nil, ("Inputs[%d] = %s is not a KeyCode name"):format(lane, tostring(name))
+		end
+		keys[lane] = code
+	end
+
+	local sides = { 1, 2 }
+	local function notesContainer(side, lane)
+		local keySync = matchFrame:FindFirstChild("KeySync" .. side)
+		local arrow = keySync and keySync:FindFirstChild("Arrow" .. lane)
+		return arrow and arrow:FindFirstChild("Notes")
+	end
+
+	return {
+		name = "Basically FNF: Remix",
+		lanes = lanes,
+		keys = keys,
+		holdTailSeconds = 0.07, -- from CreateNote: the hold bar is drawn for (length - 0.07)
+		isPlaying = function()
+			return matchFrame.Visible
+		end,
+		eachNote = function(lane, visit)
+			for _, side in ipairs(sides) do
+				local container = notesContainer(side, lane)
+				if container then
+					for _, child in ipairs(container:GetChildren()) do
+						if child:IsA("ImageLabel") and child:GetAttribute("T") ~= nil then
+							visit(child, child.Position.Y.Scale)
+						end
+					end
+				end
+			end
+		end,
+		holdLength = function(note)
+			local holdBar = note.Parent and note.Parent:FindFirstChild("Hold_" .. note.Name)
+			if holdBar and holdBar:IsA("GuiObject") then
+				return math.abs(holdBar.Size.Y.Scale)
+			end
+			return nil
+		end,
+	}
+end
+
+local Adapters = {
+	{ name = "Basically FNF: Remix", placeIds = { 6520999642 }, create = createFnfAdapter },
+}
+local function pickAdapterEntry(placeId)
+	for _, entry in ipairs(Adapters) do
+		if table.find(entry.placeIds, placeId) then
+			return entry
+		end
+	end
+	return nil
+end
+
+-- Setup ------------------------------------------------------------------------
+
+local genv = (typeof(getgenv) == "function" and getgenv()) or _G
+if genv.FNFBotplay then
+	pcall(genv.FNFBotplay.Stop)
+end
+
+local adapterEntry = pickAdapterEntry(game.PlaceId)
+if not adapterEntry then
+	complain(("[Botplay] no adapter lists PlaceId %d; add it to that game's placeIds. Not starting"):format(game.PlaceId))
+	return
+end
+
+local adapter, adapterError = adapterEntry.create()
+if not adapter then
+	complain(("[Botplay] %s: %s. Not starting"):format(adapterEntry.name, adapterError))
+	return
+end
+
+local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui", 10)
+
+-- State --------------------------------------------------------------------------
+
+local rng = Random.new()
+local enabled = Config.StartEnabled
+local connections = {}
+local held = {}
+local releaseAt = {}
+local lastSeen = setmetatable({}, { __mode = "k" }) -- note -> { y, t }
+local noteInfo = setmetatable({}, { __mode = "k" }) -- note -> { skip, jitter, pressed }
+local missCount = 0
+local wasVisible = false
+local ui = nil
+local menuGui = nil
+local activeDrag = nil
+local activePreset = nil -- name of the preset whose values are loaded; nil once a slider is moved by hand
+
+do
+	local startPreset = findPreset(Config.StartPreset)
+	if startPreset then
+		applyPreset(Settings, startPreset)
+		activePreset = startPreset.name
+	end
+end
+
+local function setKey(lane, down)
+	VirtualInputManager:SendKeyEvent(down, adapter.keys[lane], false, game)
+	held[lane] = down or nil
+end
+
+local function releaseAll()
+	for lane in pairs(held) do
+		setKey(lane, false)
+	end
+	table.clear(releaseAt)
+end
+
+local function setEnabled(value)
+	enabled = value
+	if not enabled then
+		releaseAll()
+	end
+	if ui then
+		ui.refreshToggle()
+	end
+end
+
+local function stop()
+	enabled = false
+	for _, connection in ipairs(connections) do
+		connection:Disconnect()
+	end
+	table.clear(connections)
+	releaseAll()
+	if menuGui then
+		menuGui:Destroy()
+		menuGui = nil
+	end
+	genv.FNFBotplay = nil
+end
+
+-- Menu ---------------------------------------------------------------------------
+
+local function isPointerPress(input)
+	return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+end
+
+local function buildMenu()
+	local host
+	if typeof(gethui) == "function" then
+		local ok, result = pcall(gethui)
+		if ok and typeof(result) == "Instance" then
+			host = result
+		end
+	end
+	host = host or playerGui
+
+	local C = {
+		panel = Color3.fromRGB(19, 19, 28),
+		track = Color3.fromRGB(42, 42, 58),
+		button = Color3.fromRGB(34, 34, 48),
+		buttonHover = Color3.fromRGB(50, 50, 70),
+		stroke = Color3.fromRGB(62, 62, 86),
+		text = Color3.fromRGB(238, 238, 248),
+		dim = Color3.fromRGB(150, 150, 176),
+		accent = Color3.fromRGB(255, 130, 190),
+		onAccent = Color3.fromRGB(28, 16, 24),
+		on = Color3.fromRGB(64, 170, 118),
+		off = Color3.fromRGB(176, 72, 96),
+	}
+
+	local function round(instance, radius)
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, radius)
+		corner.Parent = instance
+	end
+
+	-- Border mode is explicit: on text buttons the default would outline the letters instead.
+	local function outline(instance, color)
+		local stroke = Instance.new("UIStroke")
+		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		stroke.Color = color
+		stroke.Thickness = 1
+		stroke.Parent = instance
+		return stroke
+	end
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "FNFBotplayMenu"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.Enabled = Config.StartMenuOpen
+	gui.Parent = host
+	menuGui = gui
+
+	local panel = Instance.new("Frame")
+	panel.Size = UDim2.fromOffset(290, 0)
+	panel.AutomaticSize = Enum.AutomaticSize.Y
+	panel.Position = UDim2.fromOffset(24, 120)
+	panel.BackgroundColor3 = C.panel
+	panel.BackgroundTransparency = 0.04
+	panel.BorderSizePixel = 0
+	panel.Active = true
+	panel.Parent = gui
+	round(panel, 12)
+	outline(panel, C.stroke)
+
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0, 12)
+	padding.PaddingBottom = UDim.new(0, 12)
+	padding.PaddingLeft = UDim.new(0, 12)
+	padding.PaddingRight = UDim.new(0, 12)
+	padding.Parent = panel
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 9)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = panel
+
+	local function makeLabel(order, height, text, color, font, size)
+		local label = Instance.new("TextLabel")
+		label.LayoutOrder = order
+		label.Size = UDim2.new(1, 0, 0, height)
+		label.BackgroundTransparency = 1
+		label.Font = font or Enum.Font.GothamMedium
+		label.TextSize = size or 14
+		label.TextColor3 = color or C.text
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.Text = text
+		label.Parent = panel
+		return label
+	end
+
+	-- Title bar doubles as the drag handle.
+	local title = makeLabel(
+		1,
+		22,
+		('<b>Botplay</b>  <font color="#9696b0" size="12">%s toggle · %s menu</font>'):format(
+			Config.ToggleKey.Name,
+			Config.MenuKey.Name
+		),
+		C.text,
+		Enum.Font.Gotham,
+		17
+	)
+	title.RichText = true
+	title.Active = true
+	title.InputBegan:Connect(function(input)
+		if not isPointerPress(input) then
+			return
+		end
+		local startInput = Vector2.new(input.Position.X, input.Position.Y)
+		local startPanel = panel.Position
+		activeDrag = function(changed)
+			local delta = Vector2.new(changed.Position.X, changed.Position.Y) - startInput
+			panel.Position = UDim2.fromOffset(startPanel.X.Offset + delta.X, startPanel.Y.Offset + delta.Y)
+		end
+	end)
+
+	local toggle = Instance.new("TextButton")
+	toggle.LayoutOrder = 2
+	toggle.Size = UDim2.new(1, 0, 0, 30)
+	toggle.AutoButtonColor = false
+	toggle.BorderSizePixel = 0
+	toggle.Font = Enum.Font.GothamBold
+	toggle.TextSize = 14
+	toggle.TextColor3 = Color3.fromRGB(255, 255, 255)
+	toggle.Parent = panel
+	round(toggle, 8)
+	toggle.MouseButton1Click:Connect(function()
+		setEnabled(not enabled)
+	end)
+
+	local api = {}
+	local sliderRenders = {}
+	local presetButtons = {}
+	local presetStrokes = {}
+
+	local presetRow = Instance.new("Frame")
+	presetRow.LayoutOrder = 3
+	presetRow.Size = UDim2.new(1, 0, 0, 0)
+	presetRow.AutomaticSize = Enum.AutomaticSize.Y
+	presetRow.BackgroundTransparency = 1
+	presetRow.Parent = panel
+
+	local presetGrid = Instance.new("UIGridLayout")
+	presetGrid.CellSize = UDim2.new(1 / 3, -6, 0, 28)
+	presetGrid.CellPadding = UDim2.fromOffset(6, 6)
+	presetGrid.SortOrder = Enum.SortOrder.LayoutOrder
+	presetGrid.Parent = presetRow
+
+	for index, preset in ipairs(Presets) do
+		local button = Instance.new("TextButton")
+		button.LayoutOrder = index
+		button.AutoButtonColor = false
+		button.BorderSizePixel = 0
+		button.Font = Enum.Font.GothamMedium
+		button.TextSize = 12
+		button.Text = preset.name
+		button.Parent = presetRow
+		round(button, 8)
+		presetStrokes[preset.name] = outline(button, C.stroke)
+		presetButtons[preset.name] = button
+		button.MouseButton1Click:Connect(function()
+			api.selectPreset(preset.name)
+		end)
+		button.MouseEnter:Connect(function()
+			if preset.name ~= activePreset then
+				button.BackgroundColor3 = C.buttonHover
+			end
+		end)
+		button.MouseLeave:Connect(function()
+			api.refreshPresets()
+		end)
+	end
+
+	local function addSlider(order, label, minValue, maxValue, key, unit)
+		local row = Instance.new("Frame")
+		row.LayoutOrder = order
+		row.Size = UDim2.new(1, 0, 0, 46)
+		row.BackgroundTransparency = 1
+		row.Parent = panel
+
+		local name = Instance.new("TextLabel")
+		name.Size = UDim2.new(1, 0, 0, 18)
+		name.BackgroundTransparency = 1
+		name.Font = Enum.Font.Gotham
+		name.TextSize = 12
+		name.TextColor3 = C.dim
+		name.TextXAlignment = Enum.TextXAlignment.Left
+		name.Text = label
+		name.Parent = row
+
+		local value = Instance.new("TextLabel")
+		value.AnchorPoint = Vector2.new(1, 0)
+		value.Position = UDim2.fromScale(1, 0)
+		value.Size = UDim2.fromOffset(60, 18)
+		value.BackgroundTransparency = 1
+		value.Font = Enum.Font.GothamBold
+		value.TextSize = 13
+		value.TextColor3 = C.accent
+		value.TextXAlignment = Enum.TextXAlignment.Right
+		value.ZIndex = 2
+		value.Parent = row
+
+		-- Tall invisible hit area so the thin track is easy to grab.
+		local hit = Instance.new("Frame")
+		hit.Position = UDim2.fromOffset(0, 22)
+		hit.Size = UDim2.new(1, 0, 0, 22)
+		hit.BackgroundTransparency = 1
+		hit.Active = true
+		hit.Parent = row
+
+		local track = Instance.new("Frame")
+		track.AnchorPoint = Vector2.new(0, 0.5)
+		track.Position = UDim2.fromScale(0, 0.5)
+		track.Size = UDim2.new(1, 0, 0, 6)
+		track.BackgroundColor3 = C.track
+		track.BorderSizePixel = 0
+		track.Parent = hit
+		round(track, 3)
+
+		local fill = Instance.new("Frame")
+		fill.Size = UDim2.fromScale(0, 1)
+		fill.BackgroundColor3 = C.accent
+		fill.BorderSizePixel = 0
+		fill.Parent = track
+		round(fill, 3)
+
+		local knob = Instance.new("Frame")
+		knob.AnchorPoint = Vector2.new(0.5, 0.5)
+		knob.Size = UDim2.fromOffset(14, 14)
+		knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		knob.BorderSizePixel = 0
+		knob.ZIndex = 2
+		knob.Parent = track
+		round(knob, 7)
+		outline(knob, C.accent)
+
+		local function render()
+			local current = Settings[key]
+			local alpha = (current - minValue) / (maxValue - minValue)
+			fill.Size = UDim2.fromScale(alpha, 1)
+			knob.Position = UDim2.new(alpha, 0, 0.5, 0)
+			value.Text = ("%d%s"):format(current, unit)
+		end
+
+		local function setFromX(x)
+			local width = track.AbsoluteSize.X
+			if width <= 0 then
+				return
+			end
+			local alpha = math.clamp((x - track.AbsolutePosition.X) / width, 0, 1)
+			Settings[key] = math.floor(minValue + alpha * (maxValue - minValue) + 0.5)
+			activePreset = nil
+			api.refreshPresets()
+			render()
+		end
+
+		hit.InputBegan:Connect(function(input)
+			if not isPointerPress(input) then
+				return
+			end
+			setFromX(input.Position.X)
+			activeDrag = function(changed)
+				setFromX(changed.Position.X)
+			end
+		end)
+
+		table.insert(sliderRenders, render)
+		render()
+	end
+
+	addSlider(4, "Prediction (press early)", 0, 120, "PredictionMs", " ms")
+	addSlider(5, "Timing jitter (+/- per note)", 0, 60, "JitterMs", " ms")
+	addSlider(6, "Miss chance", 0, 100, "MissChancePercent", " %")
+	addSlider(7, "Miss cap per play (0 = no cap)", 0, 100, "MissCap", "")
+
+	local misses = makeLabel(8, 18, "", C.dim, Enum.Font.Gotham, 12)
+
+	local credit = makeLabel(9, 28, Config.Credit, C.dim, Enum.Font.Gotham, 11)
+	credit.TextWrapped = true
+	credit.TextXAlignment = Enum.TextXAlignment.Center
+	credit.TextTransparency = 0.4
+
+	function api.refreshPresets()
+		for name, button in pairs(presetButtons) do
+			local active = name == activePreset
+			button.BackgroundColor3 = active and C.accent or C.button
+			button.TextColor3 = active and C.onAccent or C.text
+			button.Font = active and Enum.Font.GothamBold or Enum.Font.GothamMedium
+			presetStrokes[name].Transparency = active and 1 or 0
+		end
+	end
+	function api.selectPreset(name)
+		local preset = findPreset(name)
+		if not preset then
+			return
+		end
+		applyPreset(Settings, preset)
+		activePreset = name
+		for _, render in ipairs(sliderRenders) do
+			render()
+		end
+		api.refreshPresets()
+	end
+	function api.refreshToggle()
+		toggle.Text = enabled and "Botplay: ON" or "Botplay: OFF"
+		toggle.BackgroundColor3 = enabled and C.on or C.off
+	end
+	function api.setMisses(count)
+		misses.Text = ("Planned misses this play: %d"):format(count)
+	end
+	function api.setVisible(value)
+		gui.Enabled = value
+	end
+	function api.isVisible()
+		return gui.Enabled
+	end
+
+	api.refreshToggle()
+	api.refreshPresets()
+	api.setMisses(0)
+	return api
+end
+
+-- Core loop ----------------------------------------------------------------------
+
+-- Per-lane scan state, shared with visitNote so the per-frame scan allocates no closures.
+local scanNow = 0
+local scanTarget, scanInfo, scanY, scanEta, scanPrevY, scanPrevT
+
+local function visitNote(child, y)
+	local seen = lastSeen[child]
+	local prevY, prevT
+	if seen then
+		prevY, prevT = seen.y, seen.t
+		seen.y, seen.t = y, scanNow
+	else
+		lastSeen[child] = { y = y, t = scanNow }
+	end
+
+	local info = noteInfo[child]
+	if not info then
+		local skip, jitter = rollNote(rng, Settings.MissChancePercent, missCount, Settings.MissCap, Settings.JitterMs)
+		info = { skip = skip, jitter = jitter, pressed = false }
+		noteInfo[child] = info
+		if skip then
+			missCount += 1
+		end
+	end
+
+	-- Notes approach zero from either side, depending on scroll direction.
+	-- Ignore notes moving away from the receptor so a lingering miss cannot
+	-- hide the next note.
+	if isFinite(y) and prevY ~= nil and not info.skip and not info.pressed then
+		local dt = scanNow - prevT
+		if dt > 0 then
+			local speed = (math.abs(prevY) - math.abs(y)) / dt
+			local crossed = prevY ~= y and prevY * y <= 0
+			local eta
+			if crossed then
+				eta = 0
+			elseif speed > 0 then
+				eta = math.abs(y) / speed
+			end
+			if eta ~= nil and (scanEta == nil or eta < scanEta) then
+				scanTarget, scanInfo, scanY, scanEta, scanPrevY, scanPrevT = child, info, y, eta, prevY, prevT
+			end
+		end
+	end
+end
+local function step()
+	local visible = adapter.isPlaying()
+	if visible and not wasVisible then
+		missCount = 0
+		if ui then
+			ui.setMisses(0)
+		end
+	end
+	wasVisible = visible
+
+	if not enabled then
+		return
+	end
+	if not visible then
+		releaseAll()
+		return
+	end
+	local now = os.clock()
+	scanNow = now
+
+	for lane, at in pairs(releaseAt) do
+		if now >= at then
+			releaseAt[lane] = nil
+			setKey(lane, false)
+		end
+	end
+
+	local missesBefore = missCount
+
+	for lane = 1, adapter.lanes do
+		scanTarget, scanInfo, scanY, scanEta, scanPrevY, scanPrevT = nil, nil, nil, nil, nil, nil
+		adapter.eachNote(lane, visitNote)
+
+		if scanTarget and scanPrevY and releaseAt[lane] == nil then
+			local dt = now - scanPrevT
+			local lead = math.max(0, Settings.PredictionMs / 1000 + scanInfo.jitter)
+			if dt > 0 and shouldPress(scanY, scanPrevY, dt, lead) then
+				scanInfo.pressed = true
+				local seconds = Config.TapReleaseSeconds
+				local barLength = adapter.holdLength(scanTarget)
+				if barLength then
+					local speed = math.abs(scanPrevY - scanY) / dt
+					seconds = math.max(
+						seconds,
+						holdSeconds(
+							barLength,
+							speed,
+							adapter.holdTailSeconds,
+							Config.HoldReleaseEarlySeconds,
+							Config.MaxHoldSeconds
+						)
+					)
+				end
+				setKey(lane, true)
+				releaseAt[lane] = now + seconds
+			end
+		end
+	end
+
+	if ui and missCount ~= missesBefore then
+		ui.setMisses(missCount)
+	end
+end
+
+local function safeStep()
+	local ok, err = pcall(step)
+	if not ok then
+		complain("[Botplay] stopped after error: " .. tostring(err))
+		stop()
+	end
+end
+
+local okMenu, menuResult = pcall(buildMenu)
+if okMenu then
+	ui = menuResult
+else
+	complain("[Botplay] menu failed, running without it: " .. tostring(menuResult))
+	if menuGui then
+		menuGui:Destroy()
+		menuGui = nil
+	end
+end
+
+table.insert(connections, RunService.RenderStepped:Connect(safeStep))
+table.insert(
+	connections,
+	UserInputService.InputChanged:Connect(function(input)
+		if activeDrag and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			activeDrag(input)
+		end
+	end)
+)
+table.insert(
+	connections,
+	UserInputService.InputEnded:Connect(function(input)
+		if isPointerPress(input) then
+			activeDrag = nil
+		end
+	end)
+)
+table.insert(
+	connections,
+	UserInputService.InputBegan:Connect(function(input, processed)
+    if input.KeyCode == Config.MenuKey and ui then
+        ui.setVisible(not ui.isVisible())
+        return
+    end
+
+    if processed then
+        return
+    end
+
+    if input.KeyCode == Config.ToggleKey then
+        setEnabled(not enabled)
+        say("[Botplay] " .. (enabled and "on" or "off"))
+    end
+end)
+)
+
+genv.FNFBotplay = { Stop = stop }
+say(("[Botplay] %s | ready on %s, %s toggles it, %s opens the menu, keys %s"):format(
+	Config.Credit,
+	adapter.name,
+	Config.ToggleKey.Name,
+	Config.MenuKey.Name,
+	(function()
+		local names = {}
+		for lane = 1, adapter.lanes do
+			names[lane] = adapter.keys[lane] and adapter.keys[lane].Name or "waiting for match"
+		end
+		return table.concat(names, ",")
+	end)()
+))
