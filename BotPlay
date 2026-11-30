@@ -4,7 +4,7 @@
 --   Own notes:     ImageLabels with attribute "T"; opponent auto-notes have none (CreateNote vs CreateAutoNote)
 --   Hit line:      note Position.Y.Scale == 0                                      (songPlay.NoteInput)
 --   Hold bar:      sibling Frame named "Hold_" .. note.Name, drawn for (length - 0.07) seconds (CreateNote)
---   Lane keys:     _G.Settings.Inputs[1..4] as KeyCode names, e.g. "D","F","J","K" (songPlay.InputLane)
+--   Lane keys:     _G.Settings.QInputs[1..4] as KeyCode names, e.g. "D","F","J","K" (songPlay.InputLane)
 --   Key handling:  the game's own UserInputService.InputBegan / InputEnded handlers (KeyPress / KeyLift)
 --
 -- Keys are sent through VirtualInputManager, so the game's real input path scores every hit.
@@ -265,6 +265,13 @@ end
 local function setKey(lane, down)
 	VirtualInputManager:SendKeyEvent(down, adapter.keys[lane], false, game)
 	held[lane] = down or nil
+	if galleryApi then
+		if down and galleryApi.NoteHit then
+			pcall(galleryApi.NoteHit, lane)
+		elseif not down and galleryApi.NoteRelease then
+			pcall(galleryApi.NoteRelease, lane)
+		end
+	end
 end
 
 local function releaseAll()
@@ -722,14 +729,23 @@ local function startAnimationGallery()
 	local localOverlay
 	local localIdleTrack
 	local localNotesTrack
+	local localNotesConnection
+	local localNoteHeld = { false, false, false, false }
 	local localAnimationObjects = {}
 	local localFollowConnection
 	local hiddenOriginalParts = {}
 	local localApplyEpoch = 0
+	local localNoteEpoch = 0
 	local closed = false
 	
 	local function stopLocalOverlay()
 		localApplyEpoch += 1
+		table.clear(localNoteHeld)
+		for lane = 1, 4 do localNoteHeld[lane] = false end
+		if localNotesConnection then
+			localNotesConnection:Disconnect()
+			localNotesConnection = nil
+		end
 		if localFollowConnection then
 			localFollowConnection:Disconnect()
 			localFollowConnection = nil
@@ -817,10 +833,58 @@ local function startAnimationGallery()
 		cloneRoot.CFrame = originalRoot.CFrame
 		clone.Parent = workspace
 		localOverlay = clone
+	local overlayRootOffset = CFrame.new()
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local prepFolder = assets and assets:FindFirstChild("AnimPrep")
+	local prepModule = prepFolder and prepFolder:FindFirstChild(entry.key)
+	if prepModule and prepModule:IsA("ModuleScript") then
+		local prepOk, prep = pcall(require, prepModule)
+		if prepOk and type(prep) == "table" and type(prep.MicUp) == "function" then
+			local applied = pcall(prep.MicUp, clone)
+			if applied then
+				overlayRootOffset = originalRoot.CFrame:ToObjectSpace(cloneRoot.CFrame)
+			else
+				statusLabel.Text = "Custom rig setup failed for " .. entry.name .. "; using the standard overlay."
+			end
+		end
+	end
 		local originalAnimator = originalHumanoid:FindFirstChildOfClass("Animator")
+	local animationPacks = ReplicatedStorage:FindFirstChild("Animations")
+	local battleSide = 1
+	local equippedPack = animationPacks and animationPacks:FindFirstChild(tostring(player:GetAttribute("Anims") or ""))
+	local equippedNotes = equippedPack and equippedPack:FindFirstChild("Notes")
+	local function readAnimationId(object)
+		if not object or not object:IsA("Animation") then return nil end
+		return tonumber(object.AnimationId:match("%d+"))
+	end
+	local equippedSideIds = {}
+	for side = 1, 2 do
+		local sideFolder = equippedNotes and equippedNotes:FindFirstChild("Side" .. side)
+		equippedSideIds[side] = readAnimationId(sideFolder)
+	end
+	if originalAnimator then
+		for _, track in ipairs(originalAnimator:GetPlayingAnimationTracks()) do
+			if track.Name == "Notes" then
+				local okTrackId, trackId = pcall(function()
+					return tonumber(track.Animation.AnimationId:match("%d+"))
+				end)
+				if okTrackId and trackId then
+					if trackId == equippedSideIds[2] then battleSide = 2 end
+					if trackId == equippedSideIds[1] then battleSide = 1 end
+				end
+				break
+			end
+		end
+	end
 	
 		local function loadOverlayTrack(dataSlot, trackName, priority)
 			local id = tonumber(entry.ids[dataSlot])
+		local pack = animationPacks and animationPacks:FindFirstChild(entry.key)
+		local groupName = dataSlot == 2 and "Idle" or (dataSlot == 3 and "Notes" or nil)
+		local group = pack and groupName and pack:FindFirstChild(groupName)
+		local sideAnimation = group and group:FindFirstChild("Side" .. battleSide)
+		local sideId = readAnimationId(sideAnimation)
+		if sideId then id = sideId end
 			if not id or id <= 0 then return nil end
 			local animation = Instance.new("Animation")
 			animation.Name = "BFNLocal_" .. trackName
@@ -845,7 +909,25 @@ local function startAnimationGallery()
 			return
 		end
 		if localIdleTrack then pcall(function() localIdleTrack:Play(0.12, 1, 1) end) end
-		if localNotesTrack then pcall(function() localNotesTrack:Play(0.12, 0, 1) end) end
+		if localNotesTrack then localNotesTrack.Looped = false end
+		if localNotesTrack then
+			localNotesConnection = localNotesTrack.KeyframeReached:Connect(function(keyframeName)
+				if keyframeName == "End" then
+					for lane = 1, 4 do
+						if localNoteHeld[lane] then return end
+					end
+					pcall(function() localNotesTrack:Stop(0) end)
+					return
+				end
+				local marker = tonumber(tostring(keyframeName):match("^Loop(%d+)$"))
+				if marker and marker >= 1 and marker <= 8 then
+					local lane = ((marker - 1) % 4) + 1
+					if localNoteHeld[lane] then
+						pcall(function() localNotesTrack.TimePosition = (marker - 1) + 0.167 end)
+					end
+				end
+			end)
+		end
 	
 		for _, descendant in ipairs(target:GetDescendants()) do
 			if descendant:IsA("BasePart") then
@@ -875,18 +957,7 @@ local function startAnimationGallery()
 				end)
 				return
 			end
-			cloneRoot.CFrame = originalRoot.CFrame
-			local notesActive = false
-			if originalAnimator then
-				for _, track in ipairs(originalAnimator:GetPlayingAnimationTracks()) do
-					if track.Name == "Notes" and track.WeightCurrent > 0.05 then
-						notesActive = true
-						break
-					end
-				end
-			end
-			if localIdleTrack then localIdleTrack:AdjustWeight(notesActive and 0 or 1, 0.06) end
-			if localNotesTrack then localNotesTrack:AdjustWeight(notesActive and 1 or 0, 0.06) end
+			cloneRoot.CFrame = originalRoot.CFrame * overlayRootOffset
 		end)
 		applyLocalButton.Text = "Applied locally"
 		currentLabel.Text = "Local display: " .. entry.name
@@ -1023,6 +1094,20 @@ local function startAnimationGallery()
 	
 	api = {
 		Close = close,
+		NoteHit = function(lane)
+			if not localNotesTrack or not localOverlay then return end
+			pcall(function()
+				lane = math.clamp(tonumber(lane) or 1, 1, 4)
+				localNoteHeld[lane] = true
+				if localNotesTrack.IsPlaying then localNotesTrack:Stop(0) end
+				localNotesTrack:Play(0.025, 1, 1)
+				localNotesTrack.TimePosition = lane - 1
+			end)
+		end,
+		NoteRelease = function(lane)
+			lane = math.clamp(tonumber(lane) or 1, 1, 4)
+			localNoteHeld[lane] = false
+		end,
 		SetVisible = function(value)
 			if not closed then gui.Enabled = value end
 		end,
