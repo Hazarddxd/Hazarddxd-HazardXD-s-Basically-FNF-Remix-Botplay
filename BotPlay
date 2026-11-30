@@ -11,6 +11,7 @@
 --
 -- Menu (F7): preset buttons (Noob / Normal / Pro / Pro Max / Botplay) plus prediction, timing jitter,
 -- miss chance and miss cap sliders. Not persisted between runs.
+-- Animation gallery (F8): full catalogue, local previews, and a client-only battle rig overlay.
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -37,6 +38,7 @@ end
 local Config = {
 	ToggleKey = Enum.KeyCode.F6,
 	MenuKey = Enum.KeyCode.F7,
+	GalleryKey = Enum.KeyCode.F8,
 	StartEnabled = true,
 	StartMenuOpen = true,
 	StartPreset = "Botplay",
@@ -217,6 +219,9 @@ local genv = (typeof(getgenv) == "function" and getgenv()) or _G
 if genv.FNFBotplay then
 	pcall(genv.FNFBotplay.Stop)
 end
+if genv.BFNAnimationGallery and type(genv.BFNAnimationGallery.Close) == "function" then
+	pcall(genv.BFNAnimationGallery.Close)
+end
 
 local adapterEntry = pickAdapterEntry(game.PlaceId)
 if not adapterEntry then
@@ -245,6 +250,7 @@ local missCount = 0
 local wasVisible = false
 local ui = nil
 local menuGui = nil
+local galleryApi = nil
 local activeDrag = nil
 local activePreset = nil -- name of the preset whose values are loaded; nil once a slider is moved by hand
 
@@ -289,8 +295,729 @@ local function stop()
 		menuGui:Destroy()
 		menuGui = nil
 	end
+	if galleryApi then
+		pcall(galleryApi.Close)
+		galleryApi = nil
+	end
 	genv.FNFBotplay = nil
 end
+
+local function startAnimationGallery()
+	-- Basically FNF: Remix — local animation gallery
+	-- Lists every pack from ReplicatedStorage.Anims, previews it on a local
+	-- ViewportFrame dummy, and applies it to a client-local battle rig overlay.
+	
+	local Players = game:GetService("Players")
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	local UserInputService = game:GetService("UserInputService")
+	local RunService = game:GetService("RunService")
+	
+	local player = Players.LocalPlayer
+	local env = _G
+	if type(getgenv) == "function" then
+		local ok, result = pcall(getgenv)
+		if ok and type(result) == "table" then
+			env = result
+		end
+	end
+	
+	if env.BFNAnimationGallery and type(env.BFNAnimationGallery.Close) == "function" then
+		pcall(env.BFNAnimationGallery.Close)
+	end
+	
+	local module = ReplicatedStorage:FindFirstChild("Anims")
+	if not module or not module:IsA("ModuleScript") then
+		warn("[Animation Gallery] ReplicatedStorage.Anims is not available")
+		return
+	end
+	
+	local ok, catalog = pcall(require, module)
+	if not ok or type(catalog) ~= "table" or type(catalog.GetAnims) ~= "function" then
+		warn("[Animation Gallery] Could not read the game's animation catalogue")
+		return
+	end
+	
+	local okData, animationData = pcall(catalog.GetAnims)
+	if not okData or type(animationData) ~= "table" then
+		warn("[Animation Gallery] The animation catalogue returned no entries")
+		return
+	end
+	
+	local okNames, animationNames = pcall(catalog.AnimList)
+	if not okNames or type(animationNames) ~= "table" then
+		warn("[Animation Gallery] The full animation catalogue is unavailable")
+		return
+	end
+	
+	local entries = {}
+	for _, key in ipairs(animationNames) do
+		local data = animationData[key]
+		if type(data) == "table" and tonumber(data[1]) then
+			entries[#entries + 1] = {
+				key = tostring(key),
+				name = tostring(data[4] or key),
+				ids = data,
+			}
+		end
+	end
+	table.sort(entries, function(a, b)
+		return string.lower(a.name) < string.lower(b.name)
+	end)
+	
+	if #entries == 0 then
+		warn("[Animation Gallery] No previewable animation sets were found")
+		return
+	end
+	
+	local host = player:WaitForChild("PlayerGui")
+	if type(gethui) == "function" then
+		local okHost, result = pcall(gethui)
+		if okHost and typeof(result) == "Instance" then
+			host = result
+		end
+	end
+	
+	local oldGui = host:FindFirstChild("BFNAnimationGallery")
+	if oldGui then
+		oldGui:Destroy()
+	end
+	
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "BFNAnimationGallery"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.Parent = host
+	
+	local colors = {
+		background = Color3.fromRGB(20, 20, 29),
+		panel = Color3.fromRGB(29, 29, 41),
+		row = Color3.fromRGB(39, 39, 54),
+		rowHover = Color3.fromRGB(53, 53, 73),
+		accent = Color3.fromRGB(255, 130, 190),
+		text = Color3.fromRGB(242, 241, 248),
+		dim = Color3.fromRGB(166, 164, 183),
+	}
+	
+	local function round(instance, radius)
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, radius)
+		corner.Parent = instance
+	end
+	
+	local function label(parent, text, size, color, font)
+		local item = Instance.new("TextLabel")
+		item.BackgroundTransparency = 1
+		item.Font = font or Enum.Font.Gotham
+		item.TextSize = size or 14
+		item.TextColor3 = color or colors.text
+		item.TextXAlignment = Enum.TextXAlignment.Left
+		item.Text = text
+		item.Parent = parent
+		return item
+	end
+	
+	local function button(parent, text)
+		local item = Instance.new("TextButton")
+		item.AutoButtonColor = false
+		item.BackgroundColor3 = colors.row
+		item.BorderSizePixel = 0
+		item.Font = Enum.Font.GothamMedium
+		item.TextSize = 13
+		item.TextColor3 = colors.text
+		item.Text = text
+		item.Parent = parent
+		round(item, 7)
+		item.MouseEnter:Connect(function()
+			item.BackgroundColor3 = colors.rowHover
+		end)
+		item.MouseLeave:Connect(function()
+			item.BackgroundColor3 = colors.row
+		end)
+		return item
+	end
+	
+	local root = Instance.new("Frame")
+	root.Name = "Window"
+	root.AnchorPoint = Vector2.new(0.5, 0.5)
+	root.Position = UDim2.fromScale(0.5, 0.5)
+	root.Size = UDim2.fromOffset(760, 500)
+	root.BackgroundColor3 = colors.background
+	root.BorderSizePixel = 0
+	root.Parent = gui
+	round(root, 12)
+	
+	local rootStroke = Instance.new("UIStroke")
+	rootStroke.Color = Color3.fromRGB(70, 69, 94)
+	rootStroke.Thickness = 1
+	rootStroke.Parent = root
+	
+	local top = Instance.new("Frame")
+	top.Size = UDim2.new(1, 0, 0, 48)
+	top.BackgroundTransparency = 1
+	top.Parent = root
+	
+	local title = label(top, "Basically FNF: Remix  /  Animation Gallery", 16, colors.text, Enum.Font.GothamBold)
+	title.Position = UDim2.fromOffset(18, 0)
+	title.Size = UDim2.new(1, -80, 1, 0)
+	
+	local closeButton = button(top, "×")
+	closeButton.AnchorPoint = Vector2.new(1, 0.5)
+	closeButton.Position = UDim2.new(1, -12, 0.5, 0)
+	closeButton.Size = UDim2.fromOffset(32, 30)
+	closeButton.TextSize = 20
+	
+	local left = Instance.new("Frame")
+	left.Position = UDim2.fromOffset(14, 52)
+	left.Size = UDim2.fromOffset(250, 432)
+	left.BackgroundColor3 = colors.panel
+	left.BorderSizePixel = 0
+	left.Parent = root
+	round(left, 9)
+	
+	local search = Instance.new("TextBox")
+	search.Position = UDim2.fromOffset(10, 10)
+	search.Size = UDim2.new(1, -20, 0, 34)
+	search.BackgroundColor3 = colors.row
+	search.BorderSizePixel = 0
+	search.ClearTextOnFocus = false
+	search.Font = Enum.Font.Gotham
+	search.TextSize = 13
+	search.TextColor3 = colors.text
+	search.PlaceholderColor3 = colors.dim
+	search.PlaceholderText = "Search animation sets..."
+	search.Text = ""
+	search.TextXAlignment = Enum.TextXAlignment.Left
+	search.Parent = left
+	round(search, 7)
+	
+	local searchPadding = Instance.new("UIPadding")
+	searchPadding.PaddingLeft = UDim.new(0, 9)
+	searchPadding.PaddingRight = UDim.new(0, 8)
+	searchPadding.Parent = search
+	
+	local countLabel = label(left, ("%d catalogue sets · F8 hides/shows"):format(#entries), 11, colors.dim)
+	countLabel.Position = UDim2.fromOffset(10, 47)
+	countLabel.Size = UDim2.new(1, -20, 0, 20)
+	
+	local list = Instance.new("ScrollingFrame")
+	list.Position = UDim2.fromOffset(8, 72)
+	list.Size = UDim2.new(1, -16, 1, -80)
+	list.BackgroundTransparency = 1
+	list.BorderSizePixel = 0
+	list.ScrollBarThickness = 5
+	list.ScrollBarImageColor3 = colors.accent
+	list.CanvasSize = UDim2.new()
+	list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	list.Parent = left
+	
+	local listPadding = Instance.new("UIPadding")
+	listPadding.PaddingBottom = UDim.new(0, 6)
+	listPadding.PaddingRight = UDim.new(0, 4)
+	listPadding.Parent = list
+	
+	local listLayout = Instance.new("UIListLayout")
+	listLayout.Padding = UDim.new(0, 5)
+	listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	listLayout.Parent = list
+	
+	local right = Instance.new("Frame")
+	right.Position = UDim2.fromOffset(276, 52)
+	right.Size = UDim2.fromOffset(470, 432)
+	right.BackgroundColor3 = colors.panel
+	right.BorderSizePixel = 0
+	right.Parent = root
+	round(right, 9)
+	
+	local selectedTitle = label(right, "Select an animation set", 19, colors.text, Enum.Font.GothamBold)
+	selectedTitle.Position = UDim2.fromOffset(16, 12)
+	selectedTitle.Size = UDim2.new(1, -32, 0, 28)
+	
+	local selectedInfo = label(right, "Choose a set, preview its idle/notes tracks, or apply it locally in battle.", 12, colors.dim)
+	selectedInfo.Position = UDim2.fromOffset(16, 40)
+	selectedInfo.Size = UDim2.new(1, -32, 0, 22)
+	selectedInfo.TextTruncate = Enum.TextTruncate.AtEnd
+	
+	local viewport = Instance.new("ViewportFrame")
+	viewport.Position = UDim2.fromOffset(16, 70)
+	viewport.Size = UDim2.new(1, -32, 0, 245)
+	viewport.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
+	viewport.BorderSizePixel = 0
+	viewport.Active = true
+	viewport.Ambient = Color3.fromRGB(175, 175, 190)
+	viewport.LightColor = Color3.fromRGB(255, 240, 248)
+	viewport.LightDirection = Vector3.new(-1, -1, -1)
+	viewport.Parent = right
+	round(viewport, 8)
+	
+	local cameraHint = label(right, "drag to rotate · wheel to zoom", 10, colors.dim)
+	cameraHint.Position = UDim2.new(0, 24, 0, 290)
+	cameraHint.Size = UDim2.new(1, -48, 0, 16)
+	cameraHint.TextXAlignment = Enum.TextXAlignment.Right
+	cameraHint.ZIndex = 2
+	
+	local world = Instance.new("WorldModel")
+	world.Parent = viewport
+	
+	local camera = Instance.new("Camera")
+	camera.FieldOfView = 35
+	camera.Parent = viewport
+	viewport.CurrentCamera = camera
+	
+	local cameraFocus = Vector3.zero
+	local cameraYaw = 0
+	local cameraPitch = 0
+	local cameraDistance = 8
+	local cameraMinDistance = 3
+	local cameraMaxDistance = 18
+	
+	local function updatePreviewCamera()
+		local rotation = CFrame.fromOrientation(cameraPitch, cameraYaw, 0)
+		local offset = rotation:VectorToWorldSpace(Vector3.new(0, 0, cameraDistance))
+		camera.CFrame = CFrame.lookAt(cameraFocus + offset, cameraFocus)
+	end
+	
+	local sourceRig = ReplicatedStorage:FindFirstChild("Dummy")
+	if not sourceRig then
+		local assets = ReplicatedStorage:FindFirstChild("Assets")
+		local characters = assets and assets:FindFirstChild("Characters")
+		sourceRig = characters and (characters:FindFirstChild("Boyfriend") or characters:FindFirstChildWhichIsA("Model"))
+	end
+	
+	local previewRig
+	local previewAnimator
+	local previewTrack
+	local previewAnimation
+	local status
+	
+	local function stopPreview()
+		if previewTrack then
+			pcall(function()
+				previewTrack:Stop(0.12)
+				previewTrack:Destroy()
+			end)
+			previewTrack = nil
+		end
+		if previewAnimation then
+			previewAnimation:Destroy()
+			previewAnimation = nil
+		end
+	end
+	
+	if sourceRig then
+		local okRig, clone = pcall(function()
+			return sourceRig:Clone()
+		end)
+		if okRig and clone then
+			previewRig = clone
+			for _, descendant in ipairs(previewRig:GetDescendants()) do
+				if descendant:IsA("Script") or descendant:IsA("LocalScript") then
+					descendant:Destroy()
+				end
+			end
+			previewRig.Parent = world
+			pcall(function()
+				previewRig:PivotTo(CFrame.new())
+			end)
+			local humanoid = previewRig:FindFirstChildOfClass("Humanoid")
+			if humanoid then
+				previewAnimator = humanoid:FindFirstChildOfClass("Animator")
+				if not previewAnimator then
+					previewAnimator = Instance.new("Animator")
+					previewAnimator.Parent = humanoid
+				end
+			end
+			local boundsOk, boundsCFrame, boundsSize = pcall(function()
+				return previewRig:GetBoundingBox()
+			end)
+			if boundsOk then
+				cameraFocus = boundsCFrame.Position + Vector3.new(0, boundsSize.Y * 0.15, 0)
+				cameraDistance = math.clamp(math.max(boundsSize.Y * 1.8, 6), cameraMinDistance, cameraMaxDistance)
+				updatePreviewCamera()
+			end
+		end
+	end
+	
+	local cameraDragging = false
+	local lastMousePosition
+	local cameraInputConnections = {}
+	local function mouseInsideViewport()
+		local mouse = UserInputService:GetMouseLocation()
+		local position = viewport.AbsolutePosition
+		local size = viewport.AbsoluteSize
+		return mouse.X >= position.X and mouse.X <= position.X + size.X
+			and mouse.Y >= position.Y and mouse.Y <= position.Y + size.Y
+	end
+	
+	viewport.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			cameraDragging = true
+			lastMousePosition = UserInputService:GetMouseLocation()
+		end
+	end)
+	
+	cameraInputConnections[#cameraInputConnections + 1] = UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			cameraDragging = false
+			lastMousePosition = nil
+		end
+	end)
+	
+	cameraInputConnections[#cameraInputConnections + 1] = UserInputService.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement and cameraDragging then
+			local mouse = UserInputService:GetMouseLocation()
+			if lastMousePosition then
+				local delta = mouse - lastMousePosition
+				cameraYaw -= delta.X * 0.008
+				cameraPitch = math.clamp(cameraPitch - delta.Y * 0.008, -1.15, 1.15)
+				updatePreviewCamera()
+			end
+			lastMousePosition = mouse
+		elseif input.UserInputType == Enum.UserInputType.MouseWheel and mouseInsideViewport() then
+			cameraDistance = math.clamp(cameraDistance - input.Position.Z * 1.2, cameraMinDistance, cameraMaxDistance)
+			updatePreviewCamera()
+		end
+	end)
+	
+	if not previewAnimator then
+		status = "The catalogue loaded, but no preview rig was available."
+	else
+		status = "All previews are local. Apply locally overlays this client’s battle rig."
+	end
+	
+	local currentLabel = label(right, "Local display: game default", 12, colors.accent, Enum.Font.GothamBold)
+	currentLabel.Position = UDim2.fromOffset(16, 320)
+	currentLabel.Size = UDim2.new(1, -32, 0, 20)
+	
+	local statusLabel = label(right, status, 11, colors.dim)
+	statusLabel.Position = UDim2.fromOffset(16, 340)
+	statusLabel.Size = UDim2.new(1, -32, 0, 22)
+	statusLabel.TextWrapped = true
+	
+	local slotRow = Instance.new("Frame")
+	slotRow.Position = UDim2.fromOffset(16, 366)
+	slotRow.Size = UDim2.new(1, -32, 0, 38)
+	slotRow.BackgroundTransparency = 1
+	slotRow.Parent = right
+	
+	local slotButtons = {}
+	for index, slot in ipairs({ 2, 3 }) do
+		local b = button(slotRow, index == 1 and "Preview idle" or "Preview notes")
+		b.Position = UDim2.new((index - 1) / 2, 0, 0, 0)
+		b.Size = UDim2.new(1 / 2, -4, 1, 0)
+		slotButtons[index] = { button = b, dataSlot = slot }
+	end
+	
+	local applyLocalButton = button(right, "Apply locally")
+	applyLocalButton.Position = UDim2.fromOffset(16, 408)
+	applyLocalButton.Size = UDim2.fromOffset(206, 26)
+	applyLocalButton.TextSize = 11
+	
+	local stopLocalButton = button(right, "Stop local")
+	stopLocalButton.Position = UDim2.fromOffset(230, 408)
+	stopLocalButton.Size = UDim2.fromOffset(208, 26)
+	stopLocalButton.TextSize = 11
+	
+	local selectedEntry
+	local localOverlay
+	local localIdleTrack
+	local localNotesTrack
+	local localAnimationObjects = {}
+	local localFollowConnection
+	local hiddenOriginalParts = {}
+	
+	local function stopLocalOverlay()
+		if localFollowConnection then
+			localFollowConnection:Disconnect()
+			localFollowConnection = nil
+		end
+		for _, track in ipairs({ localIdleTrack, localNotesTrack }) do
+			if track then
+				pcall(function()
+					track:Stop(0.1)
+					track:Destroy()
+				end)
+			end
+		end
+		localIdleTrack = nil
+		localNotesTrack = nil
+		for _, animation in ipairs(localAnimationObjects) do
+			pcall(function() animation:Destroy() end)
+		end
+		table.clear(localAnimationObjects)
+		if localOverlay then
+			pcall(function() localOverlay:Destroy() end)
+			localOverlay = nil
+		end
+		for part, transparency in pairs(hiddenOriginalParts) do
+			if part and part.Parent then
+				pcall(function() part.LocalTransparencyModifier = transparency end)
+			end
+		end
+		table.clear(hiddenOriginalParts)
+		applyLocalButton.Text = "Apply locally"
+		currentLabel.Text = "Local display: game default"
+	end
+	
+	local function applyLocalOverlay(entry)
+		stopLocalOverlay()
+		local playersFolder = workspace:FindFirstChild("Players")
+		local inMatch = playersFolder and playersFolder:FindFirstChild("InMatch")
+		local target = (inMatch and inMatch:FindFirstChild(player.Name)) or player.Character
+		if not target or not target:IsA("Model") then
+			statusLabel.Text = "Could not find your battle character. Join a match, then try again."
+			return
+		end
+		local originalParent = target.Parent
+		local originalHumanoid = target:FindFirstChildOfClass("Humanoid")
+		local originalRoot = target:FindFirstChild("HumanoidRootPart")
+		if not originalHumanoid or not originalRoot then
+			statusLabel.Text = "Your battle character has no Humanoid/root part."
+			return
+		end
+	
+		local previousArchivable = target.Archivable
+		target.Archivable = true
+		local cloneOk, clone = pcall(function() return target:Clone() end)
+		target.Archivable = previousArchivable
+		if not cloneOk or not clone then
+			statusLabel.Text = "Could not clone the local battle rig."
+			return
+		end
+		clone.Name = "BFNLocalAnimationOverlay"
+		for _, descendant in ipairs(clone:GetDescendants()) do
+			if descendant:IsA("Script") or descendant:IsA("LocalScript") or descendant:IsA("BillboardGui") then
+				descendant:Destroy()
+			elseif descendant:IsA("BasePart") then
+				descendant.CanCollide = false
+				descendant.CanTouch = false
+				descendant.CanQuery = false
+				descendant.Massless = true
+				descendant.LocalTransparencyModifier = 0
+				descendant.Anchored = descendant.Name == "HumanoidRootPart"
+			end
+		end
+		local cloneHumanoid = clone:FindFirstChildOfClass("Humanoid")
+		local cloneRoot = clone:FindFirstChild("HumanoidRootPart")
+		local animator = cloneHumanoid and cloneHumanoid:FindFirstChildOfClass("Animator")
+		if not cloneHumanoid or not cloneRoot then
+			clone:Destroy()
+			statusLabel.Text = "The local battle rig clone is missing its Humanoid/root part."
+			return
+		end
+		if not animator then
+			animator = Instance.new("Animator")
+			animator.Parent = cloneHumanoid
+		end
+		cloneRoot.CFrame = originalRoot.CFrame
+		clone.Parent = workspace
+		localOverlay = clone
+		local originalAnimator = originalHumanoid:FindFirstChildOfClass("Animator")
+	
+		local function loadOverlayTrack(dataSlot, trackName, priority)
+			local id = tonumber(entry.ids[dataSlot])
+			if not id or id <= 0 then return nil end
+			local animation = Instance.new("Animation")
+			animation.Name = "BFNLocal_" .. trackName
+			animation.AnimationId = "rbxassetid://" .. tostring(math.floor(id))
+			local loaded, track = pcall(function() return animator:LoadAnimation(animation) end)
+			if not loaded or not track then
+				animation:Destroy()
+				return nil
+			end
+			localAnimationObjects[#localAnimationObjects + 1] = animation
+			track.Name = trackName
+			track.Priority = priority
+			track.Looped = true
+			return track
+		end
+	
+		localIdleTrack = loadOverlayTrack(2, "BFNLocalIdle", Enum.AnimationPriority.Idle)
+		localNotesTrack = loadOverlayTrack(3, "BFNLocalNotes", Enum.AnimationPriority.Action)
+		if not localIdleTrack and not localNotesTrack then
+			stopLocalOverlay()
+			statusLabel.Text = "This set has no loadable idle or notes animation."
+			return
+		end
+		if localIdleTrack then pcall(function() localIdleTrack:Play(0.12, 1, 1) end) end
+		if localNotesTrack then pcall(function() localNotesTrack:Play(0.12, 0, 1) end) end
+	
+		for _, descendant in ipairs(target:GetDescendants()) do
+			if descendant:IsA("BasePart") then
+				hiddenOriginalParts[descendant] = descendant.LocalTransparencyModifier
+				descendant.LocalTransparencyModifier = 1
+			end
+		end
+		localFollowConnection = RunService.RenderStepped:Connect(function()
+			if not localOverlay or not localOverlay.Parent or target.Parent ~= originalParent or not originalRoot.Parent then
+				stopLocalOverlay()
+				return
+			end
+			cloneRoot.CFrame = originalRoot.CFrame
+			local notesActive = false
+			if originalAnimator then
+				for _, track in ipairs(originalAnimator:GetPlayingAnimationTracks()) do
+					if track.Name == "Notes" and track.WeightCurrent > 0.05 then
+						notesActive = true
+						break
+					end
+				end
+			end
+			if localIdleTrack then localIdleTrack:AdjustWeight(notesActive and 0 or 1, 0.06) end
+			if localNotesTrack then localNotesTrack:AdjustWeight(notesActive and 1 or 0, 0.06) end
+		end)
+		applyLocalButton.Text = "Applied locally"
+		currentLabel.Text = "Local display: " .. entry.name
+		statusLabel.Text = ("Playing %s on a local-only battle rig."):format(entry.name)
+	end
+	
+	local function playSlot(slot)
+		if not selectedEntry then
+			statusLabel.Text = "Choose an animation set first."
+			return
+		end
+		if not previewAnimator then
+			statusLabel.Text = "No local preview rig is available."
+			return
+		end
+		local id = tonumber(selectedEntry.ids[slot])
+		if not id or id <= 0 then
+			statusLabel.Text = ("%s has no animation for that preview."):format(selectedEntry.name)
+			return
+		end
+	
+		stopPreview()
+		local animation = Instance.new("Animation")
+		animation.Name = "BFNGalleryPreview"
+		animation.AnimationId = "rbxassetid://" .. tostring(math.floor(id))
+		local loaded, track = pcall(function()
+			return previewAnimator:LoadAnimation(animation)
+		end)
+		if not loaded or not track then
+			animation:Destroy()
+			statusLabel.Text = ("Could not load that preview for %s."):format(selectedEntry.name)
+			return
+		end
+		previewAnimation = animation
+		previewTrack = track
+		track.Priority = Enum.AnimationPriority.Action
+		track.Looped = true
+		local played, playError = pcall(function()
+			track:Play(0.15)
+		end)
+		if not played then
+			stopPreview()
+			statusLabel.Text = "Preview failed: " .. tostring(playError)
+			return
+		end
+		statusLabel.Text = ("Previewing %s locally."):format(selectedEntry.name)
+	end
+	
+	for _, item in ipairs(slotButtons) do
+		item.button.MouseButton1Click:Connect(function()
+			playSlot(item.dataSlot)
+		end)
+	end
+	
+	local rows = {}
+	for index, entry in ipairs(entries) do
+		local row = button(list, entry.name)
+		row.LayoutOrder = index
+		row.Size = UDim2.new(1, -4, 0, 30)
+		row.TextXAlignment = Enum.TextXAlignment.Left
+		local padding = Instance.new("UIPadding")
+		padding.PaddingLeft = UDim.new(0, 9)
+		padding.Parent = row
+		row.MouseButton1Click:Connect(function()
+			selectedEntry = entry
+			selectedTitle.Text = entry.name
+			selectedInfo.Text = ("Animation IDs: %s"):format(table.concat({
+				tostring(entry.ids[2] or "—"),
+				tostring(entry.ids[3] or "—"),
+			}, "  ·  "))
+			stopPreview()
+			statusLabel.Text = previewAnimator and "Choose Preview idle or Preview notes." or "No local preview rig is available."
+			if localOverlay then
+				applyLocalOverlay(entry)
+			end
+		end)
+		rows[#rows + 1] = { button = row, name = string.lower(entry.name) }
+	end
+	
+	local function filterRows()
+		local query = string.lower(search.Text)
+		local shown = 0
+		for _, row in ipairs(rows) do
+			local match = query == "" or row.name:find(query, 1, true) ~= nil
+			row.button.Visible = match
+			if match then
+				shown += 1
+			end
+		end
+		countLabel.Text = ("%d / %d catalogue sets · F8 hides/shows"):format(shown, #entries)
+	end
+	search:GetPropertyChangedSignal("Text"):Connect(filterRows)
+	filterRows()
+	
+	local api
+	local closed = false
+	local function close()
+		if closed then
+			return
+		end
+		closed = true
+		for _, connection in ipairs(cameraInputConnections) do
+			connection:Disconnect()
+		end
+		table.clear(cameraInputConnections)
+		stopPreview()
+		stopLocalOverlay()
+		if gui then
+			gui:Destroy()
+		end
+		if env.BFNAnimationGallery == api then
+			env.BFNAnimationGallery = nil
+		end
+		if galleryApi == api then
+			galleryApi = nil
+		end
+	end
+	
+	closeButton.MouseButton1Click:Connect(close)
+	stopLocalButton.MouseButton1Click:Connect(function()
+		stopLocalOverlay()
+		stopPreview()
+		statusLabel.Text = "Local animation stopped; original character is visible again."
+	end)
+	
+	applyLocalButton.MouseButton1Click:Connect(function()
+		if not selectedEntry then
+			statusLabel.Text = "Choose an animation set first."
+			return
+		end
+		applyLocalOverlay(selectedEntry)
+	end)
+	
+	api = {
+		Close = close,
+		SetVisible = function(value)
+			if not closed then gui.Enabled = value end
+		end,
+		IsVisible = function()
+			return not closed and gui.Enabled
+		end,
+		Toggle = function()
+			if not closed then gui.Enabled = not gui.Enabled end
+		end,
+	}
+	env.BFNAnimationGallery = api
+	galleryApi = api
+	print(("[Animation Gallery] Loaded %d animation catalogue sets. F8 toggles the gallery."):format(#entries))
+	return api
+	
+	
+end
+
 
 -- Menu ---------------------------------------------------------------------------
 
@@ -569,9 +1296,30 @@ local function buildMenu()
 	addSlider(6, "Miss chance", 0, 100, "MissChancePercent", " %")
 	addSlider(7, "Miss cap per play (0 = no cap)", 0, 100, "MissCap", "")
 
-	local misses = makeLabel(8, 18, "", C.dim, Enum.Font.Gotham, 12)
+	local galleryButton = Instance.new("TextButton")
+	galleryButton.LayoutOrder = 8
+	galleryButton.Size = UDim2.new(1, 0, 0, 30)
+	galleryButton.AutoButtonColor = false
+	galleryButton.BorderSizePixel = 0
+	galleryButton.Font = Enum.Font.GothamMedium
+	galleryButton.TextSize = 12
+	galleryButton.TextColor3 = C.text
+	galleryButton.Text = "Animation gallery  ·  F8"
+	galleryButton.BackgroundColor3 = C.button
+	galleryButton.Parent = panel
+	round(galleryButton, 8)
+	galleryButton.MouseButton1Click:Connect(function()
+		if not galleryApi then
+			galleryApi = startAnimationGallery()
+		end
+		if galleryApi then
+			galleryApi.SetVisible(true)
+		end
+	end)
 
-	local credit = makeLabel(9, 28, Config.Credit, C.dim, Enum.Font.Gotham, 11)
+	local misses = makeLabel(9, 18, "", C.dim, Enum.Font.Gotham, 12)
+
+	local credit = makeLabel(10, 28, Config.Credit, C.dim, Enum.Font.Gotham, 11)
 	credit.TextWrapped = true
 	credit.TextXAlignment = Enum.TextXAlignment.Center
 	credit.TextTransparency = 0.4
@@ -768,6 +1516,15 @@ table.insert(
 	UserInputService.InputBegan:Connect(function(input, processed)
     if input.KeyCode == Config.MenuKey and ui then
         ui.setVisible(not ui.isVisible())
+        return
+    end
+
+    if input.KeyCode == Config.GalleryKey and not UserInputService:GetFocusedTextBox() then
+        if galleryApi then
+            galleryApi.Toggle()
+        else
+            galleryApi = startAnimationGallery()
+        end
         return
     end
 
