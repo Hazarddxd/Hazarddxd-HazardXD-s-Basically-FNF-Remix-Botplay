@@ -725,8 +725,11 @@ local function startAnimationGallery()
 	local localAnimationObjects = {}
 	local localFollowConnection
 	local hiddenOriginalParts = {}
+	local localApplyEpoch = 0
+	local closed = false
 	
 	local function stopLocalOverlay()
+		localApplyEpoch += 1
 		if localFollowConnection then
 			localFollowConnection:Disconnect()
 			localFollowConnection = nil
@@ -851,8 +854,25 @@ local function startAnimationGallery()
 			end
 		end
 		localFollowConnection = RunService.RenderStepped:Connect(function()
-			if not localOverlay or not localOverlay.Parent or target.Parent ~= originalParent or not originalRoot.Parent then
+			if not matchFrame or not matchFrame.Visible then
 				stopLocalOverlay()
+				return
+			end
+			if not localOverlay or not localOverlay.Parent or target.Parent ~= originalParent
+				or inMatch:FindFirstChild(player.Name) ~= target or not originalRoot.Parent then
+				local retryEntry = entry
+				stopLocalOverlay()
+				local retryEpoch = localApplyEpoch
+				statusLabel.Text = "Battle rig changed; restoring " .. retryEntry.name .. " locally..."
+				task.spawn(function()
+					while localApplyEpoch == retryEpoch and not closed and gui.Parent and matchFrame.Visible do
+						if inMatch:FindFirstChild(player.Name) then
+							applyLocalOverlay(retryEntry)
+							return
+						end
+						task.wait(0.1)
+					end
+				end)
 				return
 			end
 			cloneRoot.CFrame = originalRoot.CFrame
@@ -962,7 +982,6 @@ local function startAnimationGallery()
 	filterRows()
 	
 	local api
-	local closed = false
 	local function close()
 		if closed then
 			return
@@ -985,7 +1004,9 @@ local function startAnimationGallery()
 		end
 	end
 	
-	closeButton.MouseButton1Click:Connect(close)
+	closeButton.MouseButton1Click:Connect(function()
+		gui.Enabled = false
+	end)
 	stopLocalButton.MouseButton1Click:Connect(function()
 		stopLocalOverlay()
 		stopPreview()
