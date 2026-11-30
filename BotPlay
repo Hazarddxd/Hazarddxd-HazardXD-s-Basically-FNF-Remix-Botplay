@@ -763,9 +763,11 @@ local function startAnimationGallery()
 		stopLocalOverlay()
 		local playersFolder = workspace:FindFirstChild("Players")
 		local inMatch = playersFolder and playersFolder:FindFirstChild("InMatch")
-		local target = (inMatch and inMatch:FindFirstChild(player.Name)) or player.Character
-		if not target or not target:IsA("Model") then
-			statusLabel.Text = "Could not find your battle character. Join a match, then try again."
+		local target = inMatch and inMatch:FindFirstChild(player.Name)
+		local main = player:FindFirstChildOfClass("PlayerGui") and player.PlayerGui:FindFirstChild("Main")
+		local matchFrame = main and main:FindFirstChild("MatchFrame")
+		if not target or not target:IsA("Model") or not matchFrame or not matchFrame.Visible then
+			statusLabel.Text = "Start a live battle first; this only applies to your in-match character."
 			return
 		end
 		local originalParent = target.Parent
