@@ -42,3 +42,13 @@ The overlay is available only while the player is in an active battle. Some sets
 ## Compatibility
 
 Built for the current client structure of **Basically FNF: Remix**. It reads the live match UI and animation catalogue, so game updates that rename or move those objects may require changes. Botplay settings and the animation overlay are client-side.
+
+## Copyright
+
+Copyright (c) 2026 Hazarddxd. All rights reserved.
+
+This project is proprietary software.
+
+No permission is granted to copy, modify, distribute, sublicense, or commercially exploit any part of this project's source code without prior written permission from the copyright holder.
+
+Viewing this repository does not grant permission to reuse its contents.
