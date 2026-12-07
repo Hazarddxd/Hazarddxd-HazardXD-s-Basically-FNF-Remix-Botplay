@@ -1,39 +1,374 @@
 -- HazardXD multi-game script hub loader
--- Add one PlaceId -> raw script URL entry per supported game.
+-- Supported games are routed by PlaceId. Unsupported places show the game picker.
 
-local GAME_SCRIPTS = {
-    [6520999642] = {
-        name = "Basically FNF: Remix Botplay",
-        url = "https://raw.githubusercontent.com/Hazarddxd/Hazarddxd-HazardXD-s-Basically-FNF-Remix-Botplay/refs/heads/main/BotPlay",
+local Players = game:GetService("Players")
+local TeleportService = game:GetService("TeleportService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+
+local HUB_URL = "https://raw.githubusercontent.com/Hazarddxd/Hazarddxd-HazardXD-s-Basically-FNF-Remix-Botplay/refs/heads/main/HubLoader.lua"
+local GAME_LIST = {
+    {
+        placeId = 6520999642,
+        name = "Basically FNF: Remix",
+        description = "Botplay and the animation gallery",
+        scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/Hazarddxd-HazardXD-s-Basically-FNF-Remix-Botplay/refs/heads/main/BotPlay",
     },
-    [78884249003161] = {
-        name = "HazardXD Aim | Voxel Wars",
-        url = "https://raw.githubusercontent.com/Hazarddxd/Hazarddxd-HazardXD-s-Basically-FNF-Remix-Botplay/refs/heads/main/Voxel%20Wars%20Script",
+    {
+        placeId = 78884249003161,
+        name = "Voxel Wars",
+        description = "HazardXD Aim, ESP, trigger bot, and rear turn",
+        scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/Hazarddxd-HazardXD-s-Basically-FNF-Remix-Botplay/refs/heads/main/Voxel%20Wars%20Script",
     },
 }
 
-local selected = GAME_SCRIPTS[game.PlaceId]
-if not selected then
-    warn(("HazardXD Hub: no script is registered for PlaceId %d."):format(game.PlaceId))
+local GAME_BY_PLACE_ID = {}
+for _, entry in ipairs(GAME_LIST) do
+    GAME_BY_PLACE_ID[entry.placeId] = entry
+end
+
+local function runGameScript(entry)
+    local downloaded, source = pcall(function()
+        return game:HttpGet(entry.scriptUrl)
+    end)
+    if not downloaded then
+        warn(("HazardXD Hub: download failed for %s: %s"):format(entry.name, tostring(source)))
+        return
+    end
+
+    local runScript, compileError = loadstring(source)
+    if not runScript then
+        warn(("HazardXD Hub: could not compile %s: %s"):format(entry.name, tostring(compileError)))
+        return
+    end
+
+    print(("HazardXD Hub: loading %s"):format(entry.name))
+    local ran, runError = pcall(runScript)
+    if not ran then
+        warn(("HazardXD Hub: %s failed: %s"):format(entry.name, tostring(runError)))
+    end
+end
+
+local currentEntry = GAME_BY_PLACE_ID[game.PlaceId]
+if currentEntry then
+    runGameScript(currentEntry)
     return
 end
 
-local downloaded, source = pcall(function()
-    return game:HttpGet(selected.url)
+-- Unsupported-place picker -----------------------------------------------------
+local palette = {
+    backdrop = Color3.fromRGB(0, 0, 0),
+    panel = Color3.fromRGB(13, 13, 16),
+    card = Color3.fromRGB(23, 23, 27),
+    cardHover = Color3.fromRGB(31, 31, 36),
+    button = Color3.fromRGB(242, 242, 245),
+    buttonText = Color3.fromRGB(15, 15, 17),
+    stroke = Color3.fromRGB(52, 52, 59),
+    text = Color3.fromRGB(247, 247, 249),
+    muted = Color3.fromRGB(163, 163, 171),
+    status = Color3.fromRGB(194, 194, 202),
+    error = Color3.fromRGB(255, 139, 139),
+    success = Color3.fromRGB(172, 230, 190),
+}
+
+local function round(instance, radius)
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, radius)
+    corner.Parent = instance
+end
+
+local function outline(instance, color, thickness)
+    local stroke = Instance.new("UIStroke")
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    stroke.Color = color
+    stroke.Thickness = thickness or 1
+    stroke.Parent = instance
+    return stroke
+end
+
+local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+local gui = Instance.new("ScreenGui")
+gui.Name = "HazardXDHubPicker"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 10000
+local guiParent = playerGui
+if type(gethui) == "function" then
+    local ok, hiddenGui = pcall(gethui)
+    if ok and typeof(hiddenGui) == "Instance" then
+        guiParent = hiddenGui
+    end
+end
+local previousGui = guiParent:FindFirstChild(gui.Name)
+if previousGui then
+    previousGui:Destroy()
+end
+gui.Parent = guiParent
+
+local backdrop = Instance.new("Frame")
+backdrop.Name = "Backdrop"
+backdrop.Size = UDim2.fromScale(1, 1)
+backdrop.BackgroundColor3 = palette.backdrop
+backdrop.BackgroundTransparency = 0.38
+backdrop.BorderSizePixel = 0
+backdrop.Parent = gui
+
+local panel = Instance.new("Frame")
+panel.Name = "HubPanel"
+panel.AnchorPoint = Vector2.new(0.5, 0.5)
+panel.Position = UDim2.fromScale(0.5, 0.5)
+panel.Size = UDim2.new(0.88, 0, 0, 438)
+panel.BackgroundColor3 = palette.panel
+panel.BorderSizePixel = 0
+panel.Parent = backdrop
+round(panel, 14)
+outline(panel, palette.stroke, 1)
+local panelLimit = Instance.new("UISizeConstraint")
+panelLimit.MinSize = Vector2.new(310, 390)
+panelLimit.MaxSize = Vector2.new(560, 438)
+panelLimit.Parent = panel
+
+local header = Instance.new("Frame")
+header.Name = "Header"
+header.Size = UDim2.new(1, 0, 0, 92)
+header.BackgroundTransparency = 1
+header.Parent = panel
+
+local mark = Instance.new("Frame")
+mark.Position = UDim2.fromOffset(20, 19)
+mark.Size = UDim2.fromOffset(42, 42)
+mark.BackgroundColor3 = Color3.fromRGB(245, 245, 247)
+mark.BorderSizePixel = 0
+mark.Parent = header
+round(mark, 11)
+local markText = Instance.new("TextLabel")
+markText.Size = UDim2.fromScale(1, 1)
+markText.BackgroundTransparency = 1
+markText.Font = Enum.Font.GothamBlack
+markText.Text = "H"
+markText.TextColor3 = palette.buttonText
+markText.TextSize = 22
+markText.Parent = mark
+
+local title = Instance.new("TextLabel")
+title.Position = UDim2.fromOffset(76, 17)
+title.Size = UDim2.new(1, -128, 0, 28)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.Text = "HAZARDXD HUB"
+title.TextColor3 = palette.text
+title.TextSize = 19
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = header
+
+local subtitle = Instance.new("TextLabel")
+subtitle.Position = UDim2.fromOffset(77, 47)
+subtitle.Size = UDim2.new(1, -110, 0, 28)
+subtitle.BackgroundTransparency = 1
+subtitle.Font = Enum.Font.Gotham
+subtitle.Text = "This game isn't supported. Pick one to jump to."
+subtitle.TextColor3 = palette.muted
+subtitle.TextSize = 12
+subtitle.TextWrapped = true
+subtitle.TextXAlignment = Enum.TextXAlignment.Left
+subtitle.Parent = header
+
+local hideButton = Instance.new("TextButton")
+hideButton.Name = "Hide"
+hideButton.AnchorPoint = Vector2.new(1, 0)
+hideButton.Position = UDim2.new(1, -14, 0, 14)
+hideButton.Size = UDim2.fromOffset(30, 30)
+hideButton.BackgroundColor3 = palette.card
+hideButton.BorderSizePixel = 0
+hideButton.Font = Enum.Font.GothamMedium
+hideButton.Text = "×"
+hideButton.TextColor3 = palette.muted
+hideButton.TextSize = 20
+hideButton.AutoButtonColor = true
+hideButton.Parent = header
+round(hideButton, 8)
+hideButton.Activated:Connect(function() backdrop.Visible = false end)
+
+local divider = Instance.new("Frame")
+divider.Position = UDim2.new(0, 20, 0, 91)
+divider.Size = UDim2.new(1, -40, 0, 1)
+divider.BackgroundColor3 = Color3.fromRGB(39, 39, 44)
+divider.BorderSizePixel = 0
+divider.Parent = panel
+
+local list = Instance.new("ScrollingFrame")
+list.Name = "Games"
+list.Position = UDim2.fromOffset(18, 106)
+list.Size = UDim2.new(1, -36, 0, 208)
+list.BackgroundTransparency = 1
+list.BorderSizePixel = 0
+list.CanvasSize = UDim2.new()
+list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+list.ScrollBarThickness = 4
+list.ScrollBarImageColor3 = Color3.fromRGB(98, 98, 106)
+list.Parent = panel
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 10)
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.Parent = list
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Name = "Status"
+statusLabel.Position = UDim2.new(0, 21, 1, -87)
+statusLabel.Size = UDim2.new(1, -42, 0, 40)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.Text = "Choose a game. The hub will queue itself and run its script after teleport."
+statusLabel.TextColor3 = palette.status
+statusLabel.TextSize = 11
+statusLabel.TextWrapped = true
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.TextYAlignment = Enum.TextYAlignment.Center
+statusLabel.Parent = panel
+
+local footer = Instance.new("TextLabel")
+footer.Position = UDim2.new(0, 21, 1, -39)
+footer.Size = UDim2.new(1, -42, 0, 22)
+footer.BackgroundTransparency = 1
+footer.Font = Enum.Font.Gotham
+footer.Text = "RightShift toggles this menu"
+footer.TextColor3 = Color3.fromRGB(111, 111, 119)
+footer.TextSize = 10
+footer.TextXAlignment = Enum.TextXAlignment.Left
+footer.Parent = panel
+
+local function setStatus(message, color)
+    statusLabel.Text = message
+    statusLabel.TextColor3 = color or palette.status
+end
+
+local function queueHubAfterTeleport()
+    local queueFunction = queue_on_teleport or queueonteleport
+    if type(queueFunction) ~= "function" and type(syn) == "table" then
+        queueFunction = syn.queue_on_teleport
+    end
+    if type(queueFunction) ~= "function" then
+        return false, "This executor has no teleport queue; you'll need to run the hub again after teleport."
+    end
+
+    local queuedCode = ("loadstring(game:HttpGet(%q))()"):format(HUB_URL)
+    local queued, queueError = pcall(queueFunction, queuedCode)
+    if not queued then
+        return false, "Could not queue auto-run: " .. tostring(queueError)
+    end
+    return true
+end
+
+local teleportBusy = false
+local function teleportTo(entry)
+    if teleportBusy then return end
+    teleportBusy = true
+
+    local queued, queueMessage = queueHubAfterTeleport()
+    if queued then
+        setStatus(("Queued %s. Starting teleport…"):format(entry.name), palette.success)
+    else
+        setStatus(queueMessage, palette.error)
+    end
+
+    local teleported, teleportError = pcall(function()
+        -- Client-side Teleport is the available local-player call; TeleportAsync is server-only.
+        TeleportService:Teleport(entry.placeId)
+    end)
+    if not teleported then
+        teleportBusy = false
+        setStatus("Teleport failed: " .. tostring(teleportError), palette.error)
+    elseif not queued then
+        setStatus("Teleport started. Run the hub again after you arrive.", palette.status)
+    end
+end
+
+local function addGameCard(entry, order)
+    local card = Instance.new("Frame")
+    card.Name = ("Game_%d"):format(entry.placeId)
+    card.LayoutOrder = order
+    card.Size = UDim2.new(1, -8, 0, 88)
+    card.BackgroundColor3 = palette.card
+    card.BorderSizePixel = 0
+    card.Parent = list
+    round(card, 10)
+    local cardStroke = outline(card, Color3.fromRGB(43, 43, 49), 1)
+
+    local nameLabel = Instance.new("TextLabel")
+    nameLabel.Position = UDim2.fromOffset(14, 11)
+    nameLabel.Size = UDim2.new(1, -160, 0, 22)
+    nameLabel.BackgroundTransparency = 1
+    nameLabel.Font = Enum.Font.GothamSemibold
+    nameLabel.Text = entry.name
+    nameLabel.TextColor3 = palette.text
+    nameLabel.TextSize = 14
+    nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+    nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    nameLabel.Parent = card
+
+    local details = Instance.new("TextLabel")
+    details.Position = UDim2.fromOffset(14, 36)
+    details.Size = UDim2.new(1, -160, 0, 20)
+    details.BackgroundTransparency = 1
+    details.Font = Enum.Font.Gotham
+    details.Text = entry.description
+    details.TextColor3 = palette.muted
+    details.TextSize = 11
+    details.TextXAlignment = Enum.TextXAlignment.Left
+    details.TextTruncate = Enum.TextTruncate.AtEnd
+    details.Parent = card
+
+    local placeId = Instance.new("TextLabel")
+    placeId.Position = UDim2.fromOffset(14, 61)
+    placeId.Size = UDim2.new(1, -160, 0, 15)
+    placeId.BackgroundTransparency = 1
+    placeId.Font = Enum.Font.Gotham
+    placeId.Text = ("Place ID  %d"):format(entry.placeId)
+    placeId.TextColor3 = Color3.fromRGB(116, 116, 124)
+    placeId.TextSize = 9
+    placeId.TextXAlignment = Enum.TextXAlignment.Left
+    placeId.Parent = card
+
+    local action = Instance.new("TextButton")
+    action.AnchorPoint = Vector2.new(1, 0.5)
+    action.Position = UDim2.new(1, -12, 0.5, 0)
+    action.Size = UDim2.fromOffset(124, 34)
+    action.BackgroundColor3 = palette.button
+    action.BorderSizePixel = 0
+    action.Font = Enum.Font.GothamSemibold
+    action.Text = "Teleport & Run"
+    action.TextColor3 = palette.buttonText
+    action.TextSize = 11
+    action.AutoButtonColor = true
+    action.Parent = card
+    round(action, 8)
+    action.Activated:Connect(function()
+        teleportTo(entry)
+    end)
+    card.MouseEnter:Connect(function() card.BackgroundColor3 = palette.cardHover end)
+    card.MouseLeave:Connect(function() card.BackgroundColor3 = palette.card end)
+    cardStroke.Color = palette.stroke
+end
+
+for index, entry in ipairs(GAME_LIST) do
+    addGameCard(entry, index)
+end
+
+local teleportFailedConnection
+pcall(function()
+    teleportFailedConnection = TeleportService.TeleportInitFailed:Connect(function(player, _, errorMessage, placeId)
+        if player == LocalPlayer then
+            teleportBusy = false
+            setStatus(("Teleport to %s failed: %s"):format(tostring(placeId), tostring(errorMessage)), palette.error)
+        end
+    end)
 end)
-if not downloaded then
-    warn(("HazardXD Hub: download failed for %s: %s"):format(selected.name, tostring(source)))
-    return
-end
 
-local runScript, compileError = loadstring(source)
-if not runScript then
-    warn(("HazardXD Hub: could not compile %s: %s"):format(selected.name, tostring(compileError)))
-    return
-end
+UserInputService.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode == Enum.KeyCode.RightShift then
+        backdrop.Visible = not backdrop.Visible
+    end
+end)
 
-print(("HazardXD Hub: loading %s"):format(selected.name))
-local ran, runError = pcall(runScript)
-if not ran then
-    warn(("HazardXD Hub: %s failed: %s"):format(selected.name, tostring(runError)))
-end
+print("HazardXD Hub: unsupported-place picker opened. RightShift toggles it.")
