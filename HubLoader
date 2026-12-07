@@ -8,7 +8,7 @@ local GAME_SCRIPTS = {
     },
     [78884249003161] = {
         name = "HazardXD Aim | Voxel Wars",
-        url = "https://raw.githubusercontent.com/Hazarddxd/Hazarddxd-HazardXD-s-Basically-FNF-Remix-Botplay/refs/heads/main/HazardXD-Aim-Voxel-Wars.lua",
+        url = "https://raw.githubusercontent.com/Hazarddxd/Hazarddxd-HazardXD-s-Basically-FNF-Remix-Botplay/refs/heads/main/Voxel%20Wars%20Script",
     },
 }
 
