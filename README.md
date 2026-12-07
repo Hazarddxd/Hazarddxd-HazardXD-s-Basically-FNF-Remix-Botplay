@@ -35,7 +35,7 @@ In the F7 menu, click an **Input → Anim** button to cycle its animation lane. 
 Join **Basically FNF: Remix**, then execute the script with a Luau executor that supports the Roblox client APIs it uses. If the script is hosted at the repository’s `Botplay` path, the loadstring form is:
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/Hazarddxd/HazardXD-s-Basically-FNF-Remix-Botplay/refs/heads/main/Botplay"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/Hazarddxd/Hazarddxd-HazardXD-s-Basically-FNF-Remix-Botplay/refs/heads/main/BotPlay"))()
 ```
 
 The script starts botplay enabled with the Botplay preset. F6 disables it. Preset and slider changes are not saved between runs.
