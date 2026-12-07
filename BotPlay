@@ -54,6 +54,8 @@ local Settings = {
 	JitterMs = 0, -- random per-note spread added to the prediction; set prediction >= jitter for a symmetric spread
 	MissChancePercent = 0, -- chance that a note is deliberately not played
 	MissCap = 0, -- max deliberate misses per play; 0 = no cap
+	AnimationOffsetMs = 0, -- shift local note animation start time; positive starts later
+	LaneAnimation = { 1, 2, 3, 4 }, -- input lane -> animation lane, configurable in F7
 }
 
 -- Difficulty ladder, weakest to strongest. UNCALIBRATED: every number is my own starting point,
@@ -467,6 +469,22 @@ local function startAnimationGallery()
 	local title = label(top, "Basically FNF: Remix  /  Animation Gallery", 16, colors.text, Enum.Font.GothamBold)
 	title.Position = UDim2.fromOffset(18, 0)
 	title.Size = UDim2.new(1, -80, 1, 0)
+	title.Active = true
+	local windowDrag, windowDragStart, windowStartPosition
+	local galleryWindowEnd = UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then windowDrag = false end
+	end)
+	local galleryWindowMove = UserInputService.InputChanged:Connect(function(input)
+		if not windowDrag or (input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch) then return end
+		local delta = Vector2.new(input.Position.X, input.Position.Y) - windowDragStart
+		root.Position = UDim2.new(windowStartPosition.X.Scale, windowStartPosition.X.Offset + delta.X, windowStartPosition.Y.Scale, windowStartPosition.Y.Offset + delta.Y)
+	end)
+	title.InputBegan:Connect(function(input)
+		if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+		windowDrag = true
+		windowDragStart = Vector2.new(input.Position.X, input.Position.Y)
+		windowStartPosition = root.Position
+	end)
 	
 	local closeButton = button(top, "×")
 	closeButton.AnchorPoint = Vector2.new(1, 0.5)
@@ -724,6 +742,27 @@ local function startAnimationGallery()
 	stopLocalButton.Position = UDim2.fromOffset(230, 408)
 	stopLocalButton.Size = UDim2.fromOffset(208, 26)
 	stopLocalButton.TextSize = 11
+	local overlayControls = Instance.new("Frame")
+	overlayControls.Position = UDim2.fromOffset(16, 440)
+	overlayControls.Size = UDim2.new(1, -32, 0, 28)
+	overlayControls.BackgroundTransparency = 1
+	overlayControls.Parent = right
+	local overlayControlNames = { "X−", "X+", "Y−", "Y+", "Z−", "Z+", "Smaller", "Larger" }
+	local overlayControlActions = {
+		function(api) api.AdjustOverlay("X", -0.25) end, function(api) api.AdjustOverlay("X", 0.25) end,
+		function(api) api.AdjustOverlay("Y", -0.25) end, function(api) api.AdjustOverlay("Y", 0.25) end,
+		function(api) api.AdjustOverlay("Z", -0.25) end, function(api) api.AdjustOverlay("Z", 0.25) end,
+		function(api) api.ScaleOverlay(-0.1) end, function(api) api.ScaleOverlay(0.1) end,
+	}
+	for index, text in ipairs(overlayControlNames) do
+		local control = button(overlayControls, text)
+		control.Position = UDim2.new((index - 1) / 8, 0, 0, 0)
+		control.Size = UDim2.new(1 / 8, -3, 1, 0)
+		control.TextSize = 9
+		control.MouseButton1Click:Connect(function()
+			if galleryApi then overlayControlActions[index](galleryApi) end
+		end)
+	end
 	
 	local selectedEntry
 	local localOverlay
@@ -731,6 +770,9 @@ local function startAnimationGallery()
 	local localNotesTrack
 	local localNotesConnection
 	local localNoteHeld = { false, false, false, false }
+	local overlayOffset = Vector3.zero
+	local overlayScale = 1
+	local overlayBaseScale
 	local localAnimationObjects = {}
 	local localFollowConnection
 	local hiddenOriginalParts = {}
@@ -833,6 +875,8 @@ local function startAnimationGallery()
 		cloneRoot.CFrame = originalRoot.CFrame
 		clone.Parent = workspace
 		localOverlay = clone
+		overlayScale = 1
+		overlayBaseScale = 1
 	local overlayRootOffset = CFrame.new()
 	local assets = ReplicatedStorage:FindFirstChild("Assets")
 	local prepFolder = assets and assets:FindFirstChild("AnimPrep")
@@ -922,7 +966,14 @@ local function startAnimationGallery()
 				local marker = tonumber(tostring(keyframeName):match("^Loop(%d+)$"))
 				if marker and marker >= 1 and marker <= 8 then
 					local lane = ((marker - 1) % 4) + 1
-					if localNoteHeld[lane] then
+					local heldForAnimationLane = false
+					for inputLane = 1, 4 do
+						if localNoteHeld[inputLane] and Settings.LaneAnimation[inputLane] == lane then
+							heldForAnimationLane = true
+							break
+						end
+					end
+					if heldForAnimationLane then
 						pcall(function() localNotesTrack.TimePosition = (marker - 1) + 0.167 end)
 					end
 				end
@@ -957,7 +1008,7 @@ local function startAnimationGallery()
 				end)
 				return
 			end
-			cloneRoot.CFrame = originalRoot.CFrame * overlayRootOffset
+			cloneRoot.CFrame = originalRoot.CFrame * CFrame.new(overlayOffset) * overlayRootOffset
 		end)
 		applyLocalButton.Text = "Applied locally"
 		currentLabel.Text = "Local display: " .. entry.name
@@ -1024,10 +1075,18 @@ local function startAnimationGallery()
 		row.MouseButton1Click:Connect(function()
 			selectedEntry = entry
 			selectedTitle.Text = entry.name
-			selectedInfo.Text = ("Animation IDs: %s"):format(table.concat({
+			local packFolder = ReplicatedStorage:FindFirstChild("Animations")
+			local animationPack = packFolder and packFolder:FindFirstChild(entry.key)
+			local notesFolder = animationPack and animationPack:FindFirstChild("Notes")
+			local idleFolder = animationPack and animationPack:FindFirstChild("Idle")
+			local prepFolder = ReplicatedStorage:FindFirstChild("Assets")
+			prepFolder = prepFolder and prepFolder:FindFirstChild("AnimPrep")
+			local customRig = prepFolder and prepFolder:FindFirstChild(entry.key)
+			local rigText = customRig and "custom rig setup found" or "standard rig"
+			selectedInfo.Text = ("IDs %s · Notes %s · Idle %s · %s"):format(table.concat({
 				tostring(entry.ids[2] or "—"),
 				tostring(entry.ids[3] or "—"),
-			}, "  ·  "))
+			}, "/"), notesFolder and "ready" or "missing", idleFolder and "ready" or "missing", rigText)
 			stopPreview()
 			statusLabel.Text = previewAnimator and "Choose Preview idle or Preview notes." or "No local preview rig is available."
 			if localOverlay then
@@ -1062,6 +1121,8 @@ local function startAnimationGallery()
 			connection:Disconnect()
 		end
 		table.clear(cameraInputConnections)
+		galleryWindowEnd:Disconnect()
+		galleryWindowMove:Disconnect()
 		stopPreview()
 		stopLocalOverlay()
 		if gui then
@@ -1097,11 +1158,12 @@ local function startAnimationGallery()
 		NoteHit = function(lane)
 			if not localNotesTrack or not localOverlay then return end
 			pcall(function()
-				lane = math.clamp(tonumber(lane) or 1, 1, 4)
+				lane = math.clamp(math.floor(tonumber(lane) or 1), 1, 4)
 				localNoteHeld[lane] = true
+				local animationLane = math.clamp(math.floor(tonumber(Settings.LaneAnimation[lane]) or lane), 1, 4)
 				if localNotesTrack.IsPlaying then localNotesTrack:Stop(0) end
 				localNotesTrack:Play(0.025, 1, 1)
-				localNotesTrack.TimePosition = lane - 1
+				localNotesTrack.TimePosition = math.clamp(animationLane - 1 + Settings.AnimationOffsetMs / 1000, 0, 3.99)
 			end)
 		end,
 		NoteRelease = function(lane)
@@ -1116,6 +1178,24 @@ local function startAnimationGallery()
 		end,
 		Toggle = function()
 			if not closed then gui.Enabled = not gui.Enabled end
+		end,
+		AdjustOverlay = function(axis, delta)
+			if axis == "X" then overlayOffset += Vector3.new(delta, 0, 0)
+			elseif axis == "Y" then overlayOffset += Vector3.new(0, delta, 0)
+			elseif axis == "Z" then overlayOffset += Vector3.new(0, 0, delta) end
+		end,
+		ScaleOverlay = function(delta)
+			if not localOverlay then return end
+			local nextScale = math.clamp(overlayScale + delta, 0.5, 1.75)
+			local ratio = nextScale / overlayScale
+			local ok = pcall(function() localOverlay:ScaleTo(localOverlay:GetScale() * ratio) end)
+			if ok then overlayScale = nextScale end
+		end,
+		GetPackStatus = function()
+			local pack = animationPacks and animationPacks:FindFirstChild(tostring(player:GetAttribute("Anims") or ""))
+			local notes = pack and pack:FindFirstChild("Notes")
+			local idle = pack and pack:FindFirstChild("Idle")
+			return pack and ((notes and "Notes ✓" or "Notes missing") .. " · " .. (idle and "Idle ✓" or "Idle missing")) or "Equipped pack not found"
 		end,
 	}
 	env.BFNAnimationGallery = api
@@ -1403,9 +1483,37 @@ local function buildMenu()
 	addSlider(5, "Timing jitter (+/- per note)", 0, 60, "JitterMs", " ms")
 	addSlider(6, "Miss chance", 0, 100, "MissChancePercent", " %")
 	addSlider(7, "Miss cap per play (0 = no cap)", 0, 100, "MissCap", "")
+	addSlider(8, "Animation timing offset (negative = earlier)", -200, 200, "AnimationOffsetMs", " ms")
+
+	local laneMapRow = Instance.new("Frame")
+	laneMapRow.LayoutOrder = 9
+	laneMapRow.Size = UDim2.new(1, 0, 0, 30)
+	laneMapRow.BackgroundTransparency = 1
+	laneMapRow.Parent = panel
+	for lane = 1, 4 do
+		local button = Instance.new("TextButton")
+		button.Position = UDim2.new((lane - 1) / 4, 0, 0, 0)
+		button.Size = UDim2.new(1 / 4, -5, 1, 0)
+		button.AutoButtonColor = false
+		button.BorderSizePixel = 0
+		button.BackgroundColor3 = C.button
+		button.TextColor3 = C.text
+		button.Font = Enum.Font.GothamMedium
+		button.TextSize = 10
+		button.Parent = laneMapRow
+		round(button, 7)
+		local function refreshLane()
+			button.Text = ("Input %d → Anim %d"):format(lane, Settings.LaneAnimation[lane])
+		end
+		button.MouseButton1Click:Connect(function()
+			Settings.LaneAnimation[lane] = Settings.LaneAnimation[lane] % 4 + 1
+			refreshLane()
+		end)
+		refreshLane()
+	end
 
 	local galleryButton = Instance.new("TextButton")
-	galleryButton.LayoutOrder = 8
+	galleryButton.LayoutOrder = 10
 	galleryButton.Size = UDim2.new(1, 0, 0, 30)
 	galleryButton.AutoButtonColor = false
 	galleryButton.BorderSizePixel = 0
@@ -1425,9 +1533,9 @@ local function buildMenu()
 		end
 	end)
 
-	local misses = makeLabel(9, 18, "", C.dim, Enum.Font.Gotham, 12)
+	local misses = makeLabel(11, 18, "", C.dim, Enum.Font.Gotham, 12)
 
-	local credit = makeLabel(10, 28, Config.Credit, C.dim, Enum.Font.Gotham, 11)
+	local credit = makeLabel(12, 28, Config.Credit, C.dim, Enum.Font.Gotham, 11)
 	credit.TextWrapped = true
 	credit.TextXAlignment = Enum.TextXAlignment.Center
 	credit.TextTransparency = 0.4
