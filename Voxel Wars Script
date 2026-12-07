@@ -1,0 +1,533 @@
+-- HazardXD Aim for Roblox Voxel Wars (Madium executor)
+-- Hold right mouse to aim. T toggles aim, Y toggles ESP, Insert toggles the menu.
+
+local Config = {
+    ToggleKey = Enum.KeyCode.T,
+    MenuToggleKey = Enum.KeyCode.Insert,
+    AimKey = Enum.UserInputType.MouseButton2,
+    FOVRadius = 145,
+    Smoothness = 0.18,
+    MaxDistance = 1800,
+    TargetPart = "Head",
+    TeamCheck = true,
+    VisibleCheck = true,
+    LeadSeconds = 0.10,
+    ESPEnabled = true,
+    ESPToggleKey = Enum.KeyCode.Y,
+    ESPMaxDistance = 2500,
+    TriggerBotEnabled = true,
+    TriggerToggleKey = Enum.KeyCode.G,
+    TriggerRadius = 8,
+    TriggerCooldown = 0.12,
+    BackTurnEnabled = true,
+    BackTurnToggleKey = Enum.KeyCode.N,
+    BackTurnMaxDistance = 55,
+    BackTurnDot = -0.72,
+}
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local Teams = game:GetService("Teams")
+local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then error("LocalPlayer is unavailable") end
+
+local env = (getgenv and getgenv()) or _G
+for _, key in ipairs({"HazardXDAim", "LunyxVoxelAim"}) do
+    local previous = env[key]
+    if previous and previous.Stop then pcall(previous.Stop) end
+end
+if _G.__LunyxAimAssist then
+    pcall(function() _G.__LunyxAimAssist:Disconnect() end)
+    _G.__LunyxAimAssist = nil
+end
+
+local state = {
+    Enabled = true, ESPEnabled = Config.ESPEnabled, TriggerBotEnabled = Config.TriggerBotEnabled, BackTurnEnabled = Config.BackTurnEnabled, Holding = false,
+    Target = nil, RearLockPart = nil, RearLockUntil = 0, ESP = {}, BotESP = {}, Connections = {}, Stopped = false,
+}
+local attribution = "HazardXD Aim | made by Imadethisaccforasad on Roblox and g7ta on Discord"
+env.HazardXDAim = state
+pcall(function() rconsolename("HazardXD Aim") end)
+pcall(function() rconsoleprint(attribution .. "\n") end)
+print(attribution)
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "HazardXDAim"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 999
+local parented = pcall(function() gui.Parent = CoreGui end)
+if not parented or not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+local ring = Instance.new("Frame")
+ring.Name = "FOV"
+ring.AnchorPoint = Vector2.new(0.5, 0.5)
+ring.BackgroundTransparency = 1
+ring.Size = UDim2.fromOffset(Config.FOVRadius * 2, Config.FOVRadius * 2)
+ring.Visible = true
+ring.Parent = gui
+local ringCorner = Instance.new("UICorner")
+ringCorner.CornerRadius = UDim.new(1, 0)
+ringCorner.Parent = ring
+local ringStroke = Instance.new("UIStroke")
+ringStroke.Color = Color3.fromRGB(120, 210, 255)
+ringStroke.Thickness = 1.5
+ringStroke.Transparency = 0.15
+ringStroke.Parent = ring
+
+local status = Instance.new("TextLabel")
+status.Name = "Status"
+status.AnchorPoint = Vector2.new(0.5, 1)
+status.Position = UDim2.new(0.5, 0, 1, -18)
+status.Size = UDim2.fromOffset(360, 24)
+status.BackgroundColor3 = Color3.fromRGB(15, 18, 24)
+status.BackgroundTransparency = 0.22
+status.BorderSizePixel = 0
+status.Font = Enum.Font.GothamMedium
+status.TextSize = 13
+status.TextColor3 = Color3.fromRGB(220, 232, 242)
+status.Parent = gui
+local statusCorner = Instance.new("UICorner")
+statusCorner.CornerRadius = UDim.new(0, 5)
+statusCorner.Parent = status
+
+local menu = Instance.new("Frame")
+menu.Name = "ControlPanel"
+menu.Position = UDim2.new(1, -318, 0, 88)
+menu.Size = UDim2.fromOffset(300, 385)
+menu.BackgroundColor3 = Color3.fromRGB(18, 22, 29)
+menu.BackgroundTransparency = 0.04
+menu.BorderSizePixel = 0
+menu.Parent = gui
+local menuCorner = Instance.new("UICorner")
+menuCorner.CornerRadius = UDim.new(0, 8)
+menuCorner.Parent = menu
+
+local title = Instance.new("TextLabel")
+title.BackgroundTransparency = 1
+title.Position = UDim2.fromOffset(14, 8)
+title.Size = UDim2.new(1, -28, 0, 24)
+title.Font = Enum.Font.GothamBold
+title.Text = "HAZARDXD  /  VOXEL WARS"
+title.TextColor3 = Color3.fromRGB(222, 239, 249)
+title.TextSize = 14
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = menu
+
+local controls = {}
+local function menuButton(name, text, y, callback)
+    local label = Instance.new("TextLabel")
+    label.BackgroundTransparency = 1
+    label.Position = UDim2.fromOffset(14, y)
+    label.Size = UDim2.fromOffset(150, 28)
+    label.Font = Enum.Font.GothamMedium
+    label.Text = name
+    label.TextColor3 = Color3.fromRGB(204, 215, 225)
+    label.TextSize = 12
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = menu
+    local button = Instance.new("TextButton")
+    button.Position = UDim2.fromOffset(196, y + 1)
+    button.Size = UDim2.fromOffset(88, 26)
+    button.BackgroundColor3 = Color3.fromRGB(38, 51, 63)
+    button.BorderSizePixel = 0
+    button.Font = Enum.Font.GothamSemibold
+    button.Text = text
+    button.TextColor3 = Color3.fromRGB(220, 234, 243)
+    button.TextSize = 11
+    button.Parent = menu
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 5)
+    corner.Parent = button
+    table.insert(state.Connections, button.Activated:Connect(callback))
+    controls[name] = button
+    return button
+end
+
+local function setStatus()
+    if not state.Enabled then
+        status.Text = "HAZARDXD AIM  |  OFF  |  T toggle  |  Y ESP " .. (state.ESPEnabled and "ON" or "OFF")
+        status.TextColor3 = Color3.fromRGB(175, 180, 190)
+    elseif state.Holding then
+        status.Text = "HAZARDXD AIM  |  RMB  |  " .. (state.Target or "scanning")
+        status.TextColor3 = Color3.fromRGB(120, 220, 255)
+    else
+        status.Text = "HAZARDXD AIM  |  HOLD RMB to aim  |  T toggle  |  Y ESP"
+        status.TextColor3 = Color3.fromRGB(220, 232, 242)
+    end
+    controls["Aim assist"].Text = state.Enabled and "ON" or "OFF"
+    controls["Trigger bot"].Text = state.TriggerBotEnabled and "ON" or "OFF"
+    controls["Rear turn"].Text = state.BackTurnEnabled and "ON" or "OFF"
+    controls["Enemy ESP"].Text = state.ESPEnabled and "ON" or "OFF"
+    controls["Team check"].Text = Config.TeamCheck and "ON" or "OFF"
+    controls["Visible check"].Text = Config.VisibleCheck and "ON" or "OFF"
+    controls["FOV"].Text = tostring(Config.FOVRadius)
+    controls["Smoothness"].Text = string.format("%.2f", Config.Smoothness)
+    controls["Target"].Text = Config.TargetPart == "Head" and "HEAD" or "TORSO"
+end
+
+menuButton("Aim assist", "ON", 42, function() state.Enabled = not state.Enabled; state.Target = nil; setStatus() end)
+menuButton("Trigger bot", "ON", 294, function() state.TriggerBotEnabled = not state.TriggerBotEnabled; setStatus() end)
+menuButton("Rear turn", "ON", 330, function() state.BackTurnEnabled = not state.BackTurnEnabled; state.RearLockPart = nil; setStatus() end)
+menuButton("Enemy ESP", "ON", 78, function()
+    state.ESPEnabled = not state.ESPEnabled
+    if not state.ESPEnabled then
+        for player, entry in pairs(state.ESP) do
+            if entry.Billboard then entry.Billboard:Destroy() end
+            if entry.Outline then entry.Outline:Destroy() end
+            state.ESP[player] = nil
+        end
+        for model, entry in pairs(state.BotESP) do
+            if entry.Billboard then entry.Billboard:Destroy() end
+            if entry.Outline then entry.Outline:Destroy() end
+            state.BotESP[model] = nil
+        end
+    end
+    setStatus()
+end)
+menuButton("Team check", "ON", 114, function() Config.TeamCheck = not Config.TeamCheck; setStatus() end)
+menuButton("Visible check", "ON", 150, function() Config.VisibleCheck = not Config.VisibleCheck; setStatus() end)
+menuButton("FOV", "", 186, function() Config.FOVRadius = Config.FOVRadius >= 400 and 50 or Config.FOVRadius + 15; setStatus() end)
+menuButton("Smoothness", "", 222, function() Config.Smoothness = Config.Smoothness >= 0.9 and 0 or math.min(0.9, Config.Smoothness + 0.05); setStatus() end)
+menuButton("Target", "", 258, function() Config.TargetPart = Config.TargetPart == "Head" and "UpperTorso" or "Head"; setStatus() end)
+
+local lastTriggerAt = 0
+
+local function connect(signal, callback)
+    local connection = signal:Connect(callback)
+    table.insert(state.Connections, connection)
+    return connection
+end
+
+local function isEnemy(player)
+    if player == LocalPlayer then return false end
+    if not Config.TeamCheck then return true end
+    if player.Neutral then return false end
+    if LocalPlayer.Team and player.Team then return player.Team ~= LocalPlayer.Team end
+    if LocalPlayer.TeamColor and player.TeamColor then return player.TeamColor ~= LocalPlayer.TeamColor end
+    return false
+end
+
+local function targetPart(character)
+    return character:FindFirstChild(Config.TargetPart)
+        or character:FindFirstChild("UpperTorso")
+        or character:FindFirstChild("HumanoidRootPart")
+end
+
+local function isVisible(camera, character, part)
+    if not Config.VisibleCheck then return true end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {LocalPlayer.Character, camera}
+    params.IgnoreWater = true
+    local direction = part.Position - camera.CFrame.Position
+    local hit = workspace:Raycast(camera.CFrame.Position, direction, params)
+    return hit == nil or hit.Instance:IsDescendantOf(character)
+end
+
+local function findTarget(camera, maxRadius)
+    local mouse = UserInputService:GetMouseLocation()
+    local bestName, bestPart, bestDistance = nil, nil, maxRadius or Config.FOVRadius
+    local origin = camera.CFrame.Position
+
+    local function consider(model, name, allowed)
+        if not allowed or not model then return end
+        local humanoid = model:FindFirstChildOfClass("Humanoid")
+        local part = targetPart(model)
+        if not humanoid or humanoid.Health <= 0 or not part or not part:IsA("BasePart") then return end
+        if (part.Position - origin).Magnitude > Config.MaxDistance then return end
+        local point, onScreen = camera:WorldToViewportPoint(part.Position)
+        if not onScreen or point.Z <= 0 then return end
+        local distance = (Vector2.new(point.X, point.Y) - mouse).Magnitude
+        if distance < bestDistance and isVisible(camera, model, part) then
+            bestName, bestPart, bestDistance = name, part, distance
+        end
+    end
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if isEnemy(player) then
+            consider(player.Character, player.DisplayName, true)
+        end
+    end
+
+    local folder = workspace:FindFirstChild("BotRigs")
+    if folder then
+        local localTeam = LocalPlayer.Team and LocalPlayer.Team.Name
+        for _, model in ipairs(folder:GetChildren()) do
+            local botTeam = model:GetAttribute("Team")
+            local alive = model:GetAttribute("Alive")
+            local enemy = alive ~= false
+            if Config.TeamCheck then
+                enemy = enemy and localTeam ~= nil and botTeam ~= nil and botTeam ~= localTeam
+            end
+            consider(model, "BOT  " .. model.Name, enemy)
+        end
+    end
+    return bestName, bestPart
+end
+
+local function findRearTarget(camera)
+    local localCharacter = LocalPlayer.Character
+    local localRoot = localCharacter and localCharacter:FindFirstChild("HumanoidRootPart")
+    if not localRoot then return nil, nil end
+    local origin = localRoot.Position
+    local facing = localRoot.CFrame.LookVector
+    local bestName, bestPart, bestDistance = nil, nil, Config.BackTurnMaxDistance
+
+    local function consider(model, name, allowed)
+        if not allowed or not model then return end
+        local humanoid = model:FindFirstChildOfClass("Humanoid")
+        local part = targetPart(model)
+        if not humanoid or humanoid.Health <= 0 or not part or not part:IsA("BasePart") then return end
+        local offset = part.Position - origin
+        local distance = offset.Magnitude
+        if distance < bestDistance and distance > 0 then
+            local behindDot = facing:Dot(offset.Unit)
+            if behindDot <= Config.BackTurnDot and isVisible(camera, model, part) then
+                bestName, bestPart, bestDistance = name, part, distance
+            end
+        end
+    end
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if isEnemy(player) then
+            consider(player.Character, player.DisplayName, true)
+        end
+    end
+
+    local folder = workspace:FindFirstChild("BotRigs")
+    if folder then
+        local localTeam = LocalPlayer.Team and LocalPlayer.Team.Name
+        for _, model in ipairs(folder:GetChildren()) do
+            local botTeam = model:GetAttribute("Team")
+            local enemy = model:GetAttribute("Alive") ~= false
+            if Config.TeamCheck then
+                enemy = enemy and localTeam ~= nil and botTeam ~= nil and botTeam ~= localTeam
+            end
+            consider(model, "BOT  " .. model.Name, enemy)
+        end
+    end
+    return bestName, bestPart
+end
+
+local function makeESP(model, labelText, color, key, bucket)
+    local head = model:FindFirstChild("Head")
+    local root = model:FindFirstChild("HumanoidRootPart")
+    local humanoid = model:FindFirstChildOfClass("Humanoid")
+    if not root or not humanoid then return end
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "HazardXDESP_" .. key
+    billboard.Adornee = head or root
+    billboard.AlwaysOnTop = true
+    billboard.LightInfluence = 0
+    billboard.Size = UDim2.fromOffset(148, 34)
+    billboard.StudsOffsetWorldSpace = Vector3.new(0, 2.8, 0)
+    billboard.Parent = gui
+    local label = Instance.new("TextLabel")
+    label.Name = "Info"
+    label.BackgroundTransparency = 1
+    label.Size = UDim2.new(1, 0, 0, 19)
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 11
+    label.TextStrokeTransparency = 0.25
+    label.TextColor3 = color
+    label.Text = labelText
+    label.Parent = billboard
+    local back = Instance.new("Frame")
+    back.Position = UDim2.new(0.28, 0, 0, 23)
+    back.Size = UDim2.new(0.44, 0, 0, 3)
+    back.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+    back.BorderSizePixel = 0
+    back.Parent = billboard
+    local fill = Instance.new("Frame")
+    fill.Name = "Health"
+    fill.Size = UDim2.fromScale(1, 1)
+    fill.BackgroundColor3 = color
+    fill.BorderSizePixel = 0
+    fill.Parent = back
+    local outline = Instance.new("Highlight")
+    outline.Name = "HazardXDESPOutline_" .. key
+    outline.Adornee = model
+    outline.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    outline.FillTransparency = 1
+    outline.OutlineColor = color
+    outline.OutlineTransparency = 0.12
+    outline.Parent = gui
+    bucket[model] = {Model = model, Billboard = billboard, Label = label, HealthFill = fill, Outline = outline}
+end
+
+local function updatePlayerESP(camera)
+    local origin = camera.CFrame.Position
+    for player, entry in pairs(state.ESP) do
+        if player.Parent ~= Players or not state.ESPEnabled then
+            entry.Billboard:Destroy(); entry.Outline:Destroy(); state.ESP[player] = nil
+        end
+    end
+    if not state.ESPEnabled then return end
+    for _, player in ipairs(Players:GetPlayers()) do
+        if isEnemy(player) then
+            local model = player.Character
+            local humanoid = model and model:FindFirstChildOfClass("Humanoid")
+            local root = model and model:FindFirstChild("HumanoidRootPart")
+            if humanoid and humanoid.Health > 0 and root and (root.Position - origin).Magnitude <= Config.ESPMaxDistance then
+                local entry = state.ESP[player]
+                if not entry or entry.Model ~= model then
+                    if entry then entry.Billboard:Destroy(); entry.Outline:Destroy() end
+                    makeESP(model, player.DisplayName, player.TeamColor.Color, tostring(player.UserId), state.ESP)
+                    entry = state.ESP[model]
+                    state.ESP[player] = entry
+                    state.ESP[model] = nil
+                end
+                if entry then
+                    entry.Billboard.Adornee = model:FindFirstChild("Head") or root
+                    entry.Label.Text = string.format("%s  |  %dm", player.DisplayName, math.floor((root.Position - origin).Magnitude + 0.5))
+                    entry.Label.TextColor3 = player.TeamColor.Color
+                    entry.Outline.Adornee = model
+                    local ratio = math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1)
+                    entry.HealthFill.Size = UDim2.fromScale(ratio, 1)
+                end
+            elseif state.ESP[player] then
+                local entry = state.ESP[player]
+                entry.Billboard:Destroy(); entry.Outline:Destroy(); state.ESP[player] = nil
+            end
+        elseif state.ESP[player] then
+            local entry = state.ESP[player]
+            entry.Billboard:Destroy(); entry.Outline:Destroy(); state.ESP[player] = nil
+        end
+    end
+end
+
+local function updateBotESP(camera)
+    local folder = workspace:FindFirstChild("BotRigs")
+    local origin = camera.CFrame.Position
+    for model, entry in pairs(state.BotESP) do
+        if not folder or model.Parent ~= folder or not state.ESPEnabled then
+            entry.Billboard:Destroy(); entry.Outline:Destroy(); state.BotESP[model] = nil
+        end
+    end
+    if not state.ESPEnabled or not folder then return end
+    local localTeam = LocalPlayer.Team and LocalPlayer.Team.Name
+    for _, model in ipairs(folder:GetChildren()) do
+        local botTeam = model:GetAttribute("Team")
+        local alive = model:GetAttribute("Alive")
+        local humanoid = model:FindFirstChildOfClass("Humanoid")
+        local root = model:FindFirstChild("HumanoidRootPart")
+        local enemy = not Config.TeamCheck or (localTeam ~= nil and botTeam ~= nil and botTeam ~= localTeam)
+        if enemy and alive ~= false and humanoid and humanoid.Health > 0 and root
+            and (root.Position - origin).Magnitude <= Config.ESPMaxDistance then
+            local entry = state.BotESP[model]
+            local color = (Teams:FindFirstChild(botTeam or "") and Teams[botTeam].TeamColor.Color)
+                or (botTeam == "Reds" and Color3.fromRGB(255, 80, 80))
+                or (botTeam == "Blues" and Color3.fromRGB(80, 160, 255))
+                or Color3.fromRGB(235, 190, 90)
+            if not entry then
+                makeESP(model, "BOT  " .. model.Name, color, tostring(model:GetAttribute("BotId") or model.Name), state.BotESP)
+                entry = state.BotESP[model]
+            end
+            if entry then
+                entry.Billboard.Adornee = model:FindFirstChild("Head") or root
+                entry.Label.Text = string.format("BOT  %s  |  %dm", model.Name, math.floor((root.Position - origin).Magnitude + 0.5))
+                entry.Label.TextColor3 = color
+                entry.Outline.Adornee = model
+                entry.Outline.OutlineColor = color
+                entry.HealthFill.Size = UDim2.fromScale(math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1), 1)
+                entry.HealthFill.BackgroundColor3 = color
+            end
+        elseif state.BotESP[model] then
+            local entry = state.BotESP[model]
+            entry.Billboard:Destroy(); entry.Outline:Destroy(); state.BotESP[model] = nil
+        end
+    end
+end
+
+connect(UserInputService.InputBegan, function(input, processed)
+    if input.KeyCode == Config.MenuToggleKey then menu.Visible = not menu.Visible; return end
+    if processed or UserInputService:GetFocusedTextBox() then return end
+    if input.KeyCode == Config.ToggleKey then
+        state.Enabled = not state.Enabled; state.Target = nil; setStatus()
+    elseif input.KeyCode == Config.ESPToggleKey then
+        state.ESPEnabled = not state.ESPEnabled; setStatus()
+    elseif input.KeyCode == Config.TriggerToggleKey then
+        state.TriggerBotEnabled = not state.TriggerBotEnabled; setStatus()
+    elseif input.KeyCode == Config.BackTurnToggleKey then
+        state.BackTurnEnabled = not state.BackTurnEnabled; state.RearLockPart = nil; setStatus()
+    elseif input.UserInputType == Config.AimKey then
+        state.Holding = true; setStatus()
+    end
+end)
+connect(UserInputService.InputEnded, function(input)
+    if input.UserInputType == Config.AimKey then state.Holding = false; state.Target = nil; setStatus() end
+end)
+connect(RunService.RenderStepped, function()
+    if state.Stopped then return end
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+    updatePlayerESP(camera)
+    updateBotESP(camera)
+    local mouse = UserInputService:GetMouseLocation()
+    ring.Position = UDim2.fromOffset(mouse.X, mouse.Y)
+    ring.Size = UDim2.fromOffset(Config.FOVRadius * 2, Config.FOVRadius * 2)
+    ringStroke.Color = state.Enabled and Color3.fromRGB(120, 210, 255) or Color3.fromRGB(115, 120, 130)
+    if UserInputService:GetFocusedTextBox() then
+        state.Target = nil
+        return
+    end
+
+    local aimName, aimPart
+    if state.Enabled and state.Holding then
+        aimName, aimPart = findTarget(camera)
+        state.Target = aimName
+        if aimPart then
+            local predicted = aimPart.Position + aimPart.AssemblyLinearVelocity * Config.LeadSeconds
+            local desired = CFrame.lookAt(camera.CFrame.Position, predicted)
+            local alpha = math.clamp(1 - Config.Smoothness, 0.04, 1)
+            camera.CFrame = camera.CFrame:Lerp(desired, alpha)
+        end
+    else
+        state.Target = nil
+    end
+
+    if state.BackTurnEnabled and not (state.Enabled and state.Holding) then
+        local _, rearPart = findRearTarget(camera)
+        if rearPart then
+            state.RearLockPart = rearPart
+            state.RearLockUntil = os.clock() + 0.35
+        end
+        local lockedPart = state.RearLockPart
+        if lockedPart and lockedPart.Parent and os.clock() <= state.RearLockUntil then
+            local desired = CFrame.lookAt(camera.CFrame.Position, lockedPart.Position)
+            local alpha = math.clamp(1 - Config.Smoothness, 0.04, 1)
+            camera.CFrame = camera.CFrame:Lerp(desired, alpha)
+        else
+            state.RearLockPart = nil
+        end
+    elseif not state.BackTurnEnabled then
+        state.RearLockPart = nil
+    end
+
+    if state.TriggerBotEnabled and os.clock() - lastTriggerAt >= Config.TriggerCooldown then
+        local _, triggerPart = findTarget(camera, Config.TriggerRadius)
+        local canFire = mouse1click ~= nil
+        if canFire and iswindowactive then
+            local ok, active = pcall(iswindowactive)
+            canFire = ok and active == true
+        end
+        if triggerPart and canFire then
+            local ok = pcall(mouse1click)
+            if ok then lastTriggerAt = os.clock() end
+        end
+    end
+    setStatus()
+end)
+
+function state.Stop()
+    if state.Stopped then return end
+    state.Stopped = true
+    for _, connection in ipairs(state.Connections) do pcall(function() connection:Disconnect() end) end
+    pcall(function() gui:Destroy() end)
+    if env.HazardXDAim == state then env.HazardXDAim = nil end
+end
+setStatus()
+return "HazardXD Aim loaded"
