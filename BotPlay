@@ -1305,10 +1305,18 @@ local function buildMenu()
 		return label
 	end
 
+	local function fitButtonText(button, minimum, maximum)
+		button.TextScaled = true
+		local limit = Instance.new("UITextSizeConstraint")
+		limit.MinTextSize = minimum or 10
+		limit.MaxTextSize = maximum or 14
+		limit.Parent = button
+	end
+
 	-- Title bar doubles as the drag handle.
 	local title = makeLabel(
 		1,
-		22,
+		34,
 		('<b>Botplay</b>  <font color="#9696b0" size="12">%s toggle · %s menu</font>'):format(
 			Config.ToggleKey.Name,
 			Config.MenuKey.Name
@@ -1319,6 +1327,7 @@ local function buildMenu()
 	)
 	title.RichText = true
 	title.Active = true
+	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.InputBegan:Connect(function(input)
 		if not isPointerPress(input) then
 			return
@@ -1338,6 +1347,7 @@ local function buildMenu()
 	toggle.BorderSizePixel = 0
 	toggle.Font = Enum.Font.GothamBold
 	toggle.TextSize = 14
+	fitButtonText(toggle, 12, 14)
 	toggle.TextColor3 = Color3.fromRGB(255, 255, 255)
 	toggle.Parent = panel
 	round(toggle, 8)
@@ -1371,6 +1381,7 @@ local function buildMenu()
 		button.Font = Enum.Font.GothamMedium
 		button.TextSize = 12
 		button.Text = preset.name
+		fitButtonText(button, 10, 12)
 		button.Parent = presetRow
 		round(button, 8)
 		presetStrokes[preset.name] = outline(button, C.stroke)
@@ -1493,19 +1504,22 @@ local function buildMenu()
 
 	local laneMapRow = Instance.new("Frame")
 	laneMapRow.LayoutOrder = 9
-	laneMapRow.Size = UDim2.new(1, 0, 0, 30)
+	laneMapRow.Size = UDim2.new(1, 0, 0, 64)
 	laneMapRow.BackgroundTransparency = 1
 	laneMapRow.Parent = panel
 	for lane = 1, 4 do
 		local button = Instance.new("TextButton")
-		button.Position = UDim2.new((lane - 1) / 4, 0, 0, 0)
-		button.Size = UDim2.new(1 / 4, -5, 1, 0)
+		local column = (lane - 1) % 2
+		local row = math.floor((lane - 1) / 2)
+		button.Position = UDim2.new(column / 2, 0, 0, row * 32)
+		button.Size = UDim2.new(1 / 2, -5, 0, 29)
 		button.AutoButtonColor = false
 		button.BorderSizePixel = 0
 		button.BackgroundColor3 = C.button
 		button.TextColor3 = C.text
 		button.Font = Enum.Font.GothamMedium
 		button.TextSize = 12
+		fitButtonText(button, 11, 12)
 		button.Parent = laneMapRow
 		round(button, 7)
 		local function refreshLane()
@@ -1525,6 +1539,7 @@ local function buildMenu()
 	galleryButton.BorderSizePixel = 0
 	galleryButton.Font = Enum.Font.GothamMedium
 	galleryButton.TextSize = 12
+	fitButtonText(galleryButton, 11, 12)
 	galleryButton.TextColor3 = C.text
 	galleryButton.Text = "Animation gallery  ·  F8"
 	galleryButton.BackgroundColor3 = C.button
