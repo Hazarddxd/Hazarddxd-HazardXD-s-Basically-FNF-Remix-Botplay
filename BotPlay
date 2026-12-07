@@ -1261,10 +1261,16 @@ local function buildMenu()
 	gui.Parent = host
 	menuGui = gui
 
-	local panel = Instance.new("Frame")
-	panel.Size = UDim2.fromOffset(290, 0)
-	panel.AutomaticSize = Enum.AutomaticSize.Y
-	panel.Position = UDim2.fromOffset(24, 120)
+	local panel = Instance.new("ScrollingFrame")
+	panel.AnchorPoint = Vector2.new(0, 0.5)
+	panel.Size = UDim2.new(0, 410, 0.86, 0)
+	panel.Position = UDim2.new(0, 24, 0.5, 0)
+	panel.CanvasSize = UDim2.new(0, 0, 0, 0)
+	panel.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	panel.ScrollingDirection = Enum.ScrollingDirection.Y
+	panel.ScrollBarThickness = 6
+	panel.ScrollBarImageColor3 = C.accent
+	panel.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
 	panel.BackgroundColor3 = C.panel
 	panel.BackgroundTransparency = 0.04
 	panel.BorderSizePixel = 0
@@ -1274,14 +1280,14 @@ local function buildMenu()
 	outline(panel, C.stroke)
 
 	local padding = Instance.new("UIPadding")
-	padding.PaddingTop = UDim.new(0, 12)
-	padding.PaddingBottom = UDim.new(0, 12)
-	padding.PaddingLeft = UDim.new(0, 12)
-	padding.PaddingRight = UDim.new(0, 12)
+	padding.PaddingTop = UDim.new(0, 16)
+	padding.PaddingBottom = UDim.new(0, 16)
+	padding.PaddingLeft = UDim.new(0, 16)
+	padding.PaddingRight = UDim.new(0, 16)
 	padding.Parent = panel
 
 	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 9)
+	layout.Padding = UDim.new(0, 11)
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Parent = panel
 
@@ -1385,7 +1391,7 @@ local function buildMenu()
 	local function addSlider(order, label, minValue, maxValue, key, unit)
 		local row = Instance.new("Frame")
 		row.LayoutOrder = order
-		row.Size = UDim2.new(1, 0, 0, 46)
+		row.Size = UDim2.new(1, 0, 0, 52)
 		row.BackgroundTransparency = 1
 		row.Parent = panel
 
@@ -1393,7 +1399,7 @@ local function buildMenu()
 		name.Size = UDim2.new(1, 0, 0, 18)
 		name.BackgroundTransparency = 1
 		name.Font = Enum.Font.Gotham
-		name.TextSize = 12
+		name.TextSize = 13
 		name.TextColor3 = C.dim
 		name.TextXAlignment = Enum.TextXAlignment.Left
 		name.Text = label
@@ -1402,7 +1408,7 @@ local function buildMenu()
 		local value = Instance.new("TextLabel")
 		value.AnchorPoint = Vector2.new(1, 0)
 		value.Position = UDim2.fromScale(1, 0)
-		value.Size = UDim2.fromOffset(60, 18)
+		value.Size = UDim2.fromOffset(72, 18)
 		value.BackgroundTransparency = 1
 		value.Font = Enum.Font.GothamBold
 		value.TextSize = 13
@@ -1413,8 +1419,8 @@ local function buildMenu()
 
 		-- Tall invisible hit area so the thin track is easy to grab.
 		local hit = Instance.new("Frame")
-		hit.Position = UDim2.fromOffset(0, 22)
-		hit.Size = UDim2.new(1, 0, 0, 22)
+		hit.Position = UDim2.fromOffset(0, 24)
+		hit.Size = UDim2.new(1, 0, 0, 28)
 		hit.BackgroundTransparency = 1
 		hit.Active = true
 		hit.Parent = row
@@ -1499,7 +1505,7 @@ local function buildMenu()
 		button.BackgroundColor3 = C.button
 		button.TextColor3 = C.text
 		button.Font = Enum.Font.GothamMedium
-		button.TextSize = 10
+		button.TextSize = 12
 		button.Parent = laneMapRow
 		round(button, 7)
 		local function refreshLane()
