@@ -47,7 +47,7 @@ local state = {
     Enabled = true, ESPEnabled = Config.ESPEnabled, TriggerBotEnabled = Config.TriggerBotEnabled, BackTurnEnabled = Config.BackTurnEnabled, Holding = false,
     Target = nil, RearLockPart = nil, RearLockUntil = 0, ESP = {}, BotESP = {}, Connections = {}, Stopped = false,
 }
-local attribution = "HazardXD Aim | made by Imadethisaccforasad on Roblox and g7ta on Discord"
+local attribution = "HazardXD Aim | made by g7ta on Discord"
 env.HazardXDAim = state
 pcall(function() rconsolename("HazardXD Aim") end)
 pcall(function() rconsoleprint(attribution .. "\n") end)
