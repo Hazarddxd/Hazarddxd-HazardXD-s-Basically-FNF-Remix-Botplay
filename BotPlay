@@ -1,4 +1,4 @@
--- Botplay.lua - made by Imadethisaccforasad on roblox and g7ta on discord
+-- Botplay.lua - made by g7ta on discord
 -- Basically FNF: Remix provenance (decompiled from that client during this session):
 --   Note arrows:   PlayerGui.Main.MatchFrame.KeySync{1,2}.Arrow{1..4}.Notes      (songPlay.CreateNote)
 --   Own notes:     ImageLabels with attribute "T"; opponent auto-notes have none (CreateNote vs CreateAutoNote)
@@ -42,7 +42,7 @@ local Config = {
 	StartEnabled = true,
 	StartMenuOpen = true,
 	StartPreset = "Botplay",
-	Credit = "made by Imadethisaccforasad on roblox and g7ta on discord",
+	Credit = "made by  g7ta on discord",
 	TapReleaseSeconds = 0.01, -- one rendered frame at the observed client rate
 	HoldReleaseEarlySeconds = 0, -- UNCALIBRATED: release holds this much earlier
 	MaxHoldSeconds = 15,
