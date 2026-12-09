@@ -6,19 +6,25 @@ local TeleportService = game:GetService("TeleportService")
 local UserInputService = game:GetService("UserInputService")
 local LocalPlayer = Players.LocalPlayer
 
-local HUB_URL = "https://raw.githubusercontent.com/Hazarddxd/Hazarddxd-HazardXD-s-Basically-FNF-Remix-Botplay/refs/heads/main/HubLoader.lua"
+local HUB_URL = "https://raw.githubusercontent.com/Hazarddxd/Skat-Hub/main/HubLoader.lua"
 local GAME_LIST = {
     {
         placeId = 6520999642,
         name = "Basically FNF: Remix",
         description = "Botplay and the animation gallery",
-        scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/Hazarddxd-HazardXD-s-Basically-FNF-Remix-Botplay/refs/heads/main/BotPlay",
+        scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/Skat-Hub/main/BotPlay.lua",
     },
     {
         placeId = 78884249003161,
         name = "Voxel Wars",
         description = "HazardXD Aim, ESP, trigger bot, and rear turn",
-        scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/Hazarddxd-HazardXD-s-Basically-FNF-Remix-Botplay/refs/heads/main/Voxel%20Wars%20Script",
+        scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/Skat-Hub/main/Voxel%20Wars%20Script.lua",
+    },
+    {
+        placeId = 155382109,
+        name = "Survive and Kill the Killers in Area 51",
+        description = "skat - Full toolkit: ESP, aimbot, auto, movement, combat, unlock, killer, visual",
+        scriptUrl = "https://raw.githubusercontent.com/Hazarddxd/skatSAKTKIA51/main/init.luau",
     },
 }
 
