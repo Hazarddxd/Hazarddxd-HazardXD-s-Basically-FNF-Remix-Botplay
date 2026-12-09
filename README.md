@@ -1,59 +1,194 @@
-# Basically FNF: Remix Botplay
+# skat - Survive and Kill the Killers in Area 51 Toolkit
 
-Botplay and a client-side animation gallery for **Basically FNF: Remix**.
+Internal Lua script hub for **Survive and Kill the Killers in Area 51 !!!** (Roblox place 155382109).
 
 ## Features
 
-- Reads the four lane bindings from the game’s settings.
-- Detects the player’s notes in the live chart and presses the matching lane near the hit line.
-- Supports upscroll and downscroll, tap notes, and hold notes.
-- Includes adjustable prediction, timing jitter, miss chance, and miss cap settings.
-- Lets you remap each input lane to a note animation lane and adjust animation timing offset.
-- Includes presets: Noob, Normal, Pro, Pro Max, and Botplay.
-- Provides an animation gallery with previews and a local-only battle overlay.
-- Lets you reposition and resize the battle overlay, drag the gallery window, and rotate/zoom the preview camera.
-- Shows whether the selected animation pack has Notes/Idle assets and a custom rig setup module.
-- Uses the matching Side1 or Side2 animation when it can identify the active battle side.
-- Runs a pack’s `AnimPrep.<set>.MicUp` setup when available, for sets with custom rig parts such as Hellclown.
+### ESP (Visual Only)
+- **Players**: Boxes, skeletons, names, health, distance, tracers
+- **Killers**: Boxes, skeletons, names, health, distance
+- **Items**: Weapons, tools, collectibles
+- **Doors**: Locked/unlocked status, cost
+- **Perks**: Available/owned/locked, cost
+- **Mystery Boxes**: Cost, current weapon
+- **Power**: On/off status
+- **Teleporter**: Cost, power requirement
+- **Traps**: Cost, busy status
 
-The animation overlay changes only the local display. It does not change the equipped animation set for other players.
+### Chams (Visual Only)
+- Players, killers, weapons, viewmodel
+- Visible/hidden colors, materials (ForceField, Neon, Glass, etc.)
+- Wireframe option
 
-## Controls
+### Radar (Visual Only)
+- 2D minimap with players, killers, items
+- Configurable position, size, range
+- Rotation follows camera
 
-| Key | Action |
-| --- | --- |
-| F6 | Toggle botplay |
-| F7 | Show or hide botplay settings |
-| F8 | Show or hide the animation gallery |
+### Aimbot
+- FOV circle, smoothing (linear/exponential)
+- Target players/killers
+- Wall check, visibility check
+- Prediction (linear/gravity)
+- Humanize option
+- Silent aim support
 
-In the gallery, choose an animation set and select **Apply locally** during a live battle. **Stop local** removes the overlay and restores the original character. The gallery must be open once to select a set; hiding it with F8 keeps the overlay active.
+### Triggerbot
+- Configurable key, delay, random delay
+- Target players/killers
+- Wall check, friend/forcefield ignore
 
-In the F7 menu, click an **Input → Anim** button to cycle its animation lane. The animation timing slider shifts the local note animation start by up to 200 ms earlier or later. In the gallery, use the X/Y/Z buttons to offset the local battle overlay and Smaller/Larger to resize it. Drag the gallery title bar to move the window; drag the preview to rotate the camera and use the mouse wheel to zoom.
+### Auto
+- **Doors**: Auto-buy when in range
+- **Weapons**: Priority-based auto-buy, auto-PAP
+- **Perks**: Priority-based, max perk limit
+- **Mystery Box**: Auto-roll with stop-on weapons
+- **Power**: Auto-turn on
+- **Teleporter**: Auto-use at round threshold
+- **Traps**: Auto-activate
+- **Revive**: Auto-revive downed players
 
-## Run
+### Movement
+- **Speed**: WalkSpeed/CFrame/Velocity methods
+- **Fly**: BodyVelocity/CFrame/Velocity with vertical control
+- **Noclip**: Toggle key
+- **Infinite Jump**: Hold space
+- **Godmode**: HealthChanged/StateEnabled/ForceField methods
+- **No Fall Damage**
 
-Join **Basically FNF: Remix**, then execute the script with a Luau executor that supports the Roblox client APIs it uses. If the script is hosted at the repository’s `Botplay` path, the loadstring form is:
+### Combat
+- **Infinite Ammo**: Sets ammo to 9999
+- **No Recoil**: Camera/Viewmodel/Both methods
+- **No Spread**: Sets spread to 0
+- **Rapid Fire**: Configurable rate multiplier
+- **Instant Reload**: Near-zero reload time
+- **Auto Reload**: Reloads when empty
+- **Always Headshot**: SilentAim or HitboxExpansion
+- **Bullet Tracers**: Custom color, lifetime
+- **Hit Sound/Marker**: Customizable
 
+### Unlock
+- **Skins**: Unlock all killer skins
+- **Killers**: Unlock all killers in Killer Mode
+- **Weapons**: Make all weapons free (cost = 0)
+- **Gamepasses**: Hook MarketplaceService to return owned
+
+### Killer (Killer Mode Only)
+- **ESP**: Survivors only
+- **Aimbot**: Target survivors
+- **Instant Kill**: Range-based
+- **Ability Spam**: LockDoor, RageMode, Blackout (Juggernaut)
+- **No Attack Cooldown**
+- **Infinite Secondary**
+- **Teleport to Target**
+
+### Visual
+- **Fullbright**: Brightness, ambient control
+- **No Fog / No Shadows**
+- **FOV Changer**
+- **Third Person**: Toggle key, distance
+- **Freelook**: Hold key
+- **Crosshair**: Dot/Cross/Circle/Dynamic, customizable
+- **Hitbox Visualizer**: Wireframe or highlight
+- **Bullet Tracers / Impact Effects**
+- **Remove Blur**
+- **Show Hidden UI** (dev console, hidden GUIs)
+- **Viewmodel Chams**
+
+## Installation
+
+### Loadstring (Executor)
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/Hazarddxd/Hazarddxd-HazardXD-s-Basically-FNF-Remix-Botplay/refs/heads/main/BotPlay"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/your-repo/skat/main/init.luau"))()
 ```
 
-The script starts botplay enabled with the Botplay preset. F6 disables it. Preset and slider changes are not saved between runs.
+### Local File (Synapse X, Script-Ware, etc.)
+1. Extract `skat` folder to your workspace/scripts folder
+2. Run `init.luau`
 
-## Animation notes
+## Configuration
 
-The overlay is available only while the player is in an active battle. Some sets need extra rig parts or bones; the script uses the game’s matching animation-preparation module when one is provided. A set without a compatible rig setup may not display correctly on the cloned avatar. The overlay’s appearance has to be checked in a live battle; the README does not claim every catalog set has been visually verified.
+Config is saved to `skat_config.json` in your workspace folder.
 
-## Compatibility
+### Menu Key
+- Default: **RightShift**
+- Change in CONFIG tab
 
-Built for the current client structure of **Basically FNF: Remix**. It reads the live match UI and animation catalogue, so game updates that rename or move those objects may require changes. Botplay settings and the animation overlay are client-side.
+### Tabs
+| Tab | Features |
+|-----|----------|
+| **ESP** | All ESP categories with colors, distances, toggles |
+| **AIM** | Aimbot + Triggerbot settings |
+| **AUTO** | Auto-buy/activate for everything |
+| **MOVEMENT** | Speed, fly, noclip, godmode |
+| **COMBAT** | Ammo, recoil, spread, fire rate, headshot |
+| **UNLOCK** | Skins, killers, weapons, gamepasses |
+| **KILLER** | Killer-mode only features |
+| **VISUAL** | Fullbright, FOV, crosshair, hitbox viz |
+| **CONFIG** | Save/Load/Reset config, menu keybind |
 
-## Copyright
+## Default Keybinds
 
-Copyright (c) 2026 Hazarddxd. All rights reserved.
+| Feature | Key |
+|---------|-----|
+| Menu | RightShift |
+| Aimbot | MouseButton2 (hold) |
+| Triggerbot | MouseButton1 (hold) |
+| Speed | LeftShift (hold) |
+| Fly | F (hold) |
+| Noclip | N (hold) |
+| Third Person | V (toggle) |
+| Freelook | LeftAlt (hold) |
+| Killer Teleport | T (hold) |
 
-This project is proprietary software.
+## Requirements
 
-No permission is granted to copy, modify, distribute, sublicense, or commercially exploit any part of this project's source code without prior written permission from the copyright holder.
+- Roblox executor with Drawing API support (Synapse X, Script-Ware, Fluxus, etc.)
+- `readfile`/`writefile` for config persistence
+- `getconnections` for remote hooking (optional, enhances features)
 
-Viewing this repository does not grant permission to reuse its contents.
+## Game Compatibility
+
+Tested on:
+- **Survive and Kill the Killers in Area 51 !!!** v773 (place 155382109)
+- Game modes: Endless Survival, Classic, Killer Mode, Juggernaut Mode, Infection, Area 51 Storming, Boss Rush, Killhouse
+
+## Architecture
+
+```
+skat/
+├── init.luau       # Entry point
+├── config.luau     # JSON config management
+├── math.luau       # Vector math, world-to-screen, prediction
+├── utils.luau      # Game refs, remotes, module requires
+├── hooks.luau      # Function/metatable/remote hooks
+├── bytenet.luau    # ByteNet packet intercept/forge
+├── esp.luau        # ESP drawings
+├── chams.luau      # Material/color overrides
+├── radar.luau      # 2D minimap
+├── aimbot.luau     # Aimbot logic
+├── triggerbot.luau # Triggerbot logic
+├── auto.luau       # Auto-buy/activate
+├── movement.luau   # Speed, fly, noclip, godmode
+├── combat.luau     # Ammo, recoil, spread, fire rate
+├── unlock.luau     # Unlock skins/killers/weapons/gamepasses
+├── killer.luau     # Killer-mode features
+├── visual.luau     # Fullbright, FOV, crosshair, hitbox viz
+└── menu.luau       # ImGui-style tabbed menu
+```
+
+## Safety Notes
+
+- **Visual-only features** (ESP, Chams, Radar, Crosshair, Hitbox Viz, Fullbright, FOV, Third Person, Freelook, Bullet Tracers, Impact Effects, Remove Blur, Show Hidden UI, Viewmodel Chams) are client-side only — no one else sees them.
+- **Gameplay features** (Aimbot, Triggerbot, Auto, Movement, Combat, Unlock, Killer) send remotes/modify server-replicated state — use at your own risk.
+- The game has no traditional anti-cheat but server validates purchases, health, position.
+- Godmode via `HealthChanged`/`StateEnabled` is client-visual only; server still tracks real health.
+- Infinite ammo/no recoil/no spread modify local weapon modules — may desync with server.
+
+## Credits
+
+Built for rin's bench. Hex-stained hands, dim bulb, yama on the compiler book.
+
+## Disclaimer
+
+For educational purposes only. Use in private servers. Not responsible for account actions.
